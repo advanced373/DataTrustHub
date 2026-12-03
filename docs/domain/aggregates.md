@@ -42,7 +42,7 @@ Both store the normalized address (U7). Rehydration keeps the stored email as it
 | U2 | An email is at most 256 characters, counted on the trimmed address; a password is at least 8 | Validator: `RegisterUser`, `CreateAccount` |
 | U3 | A user cannot delete their own account, so an admin cannot lock everyone out | Entity: `CheckCanBeDeletedBy` → `Account.CannotDeleteOwnAccount` |
 | U4 | Login gives the same error for an unknown email and a wrong password, so it does not reveal which emails exist | Use case: `LoginUser` → `User.InvalidCredentials` |
-| U5′ | Deleting a user also removes their clearances and memberships and soft-deletes their personal data items, all in one transaction. Their classified data items are not touched: they stay with their organization, whose organization admins can delete them (ADR-0014) | Use case: `DeleteAccount` |
+| U5′ | Deleting a user also removes their clearances, their memberships and every share where they are the recipient or the one who shared, and soft-deletes their personal data items, all in one transaction (ADR-0014, ADR-0015). Their classified data items are not touched: they stay with their organization, whose organization admins can delete them (ADR-0014) | Use case: `DeleteAccount` |
 | U6 | Startup makes sure the configured admin exists, and promotes that user if needed | Use case: `AdminSeeder` |
 | U7 | An email address is normalized: surrounding whitespace trimmed and the whole address lower-cased with the invariant culture, so `" Ion@Firma.RO "` and `"ion@firma.ro"` are the same address and the same account. The normalized form is what is stored, compared, put in the token and returned. Surrounding whitespace alone does not make a request invalid | Value object: `EmailAddress`, used by `User.Register`, `User.CreateAdmin`, `IUserRepository.GetByEmailAsync` / `EmailExistsAsync`, `FindUserByEmail` and the email validators. The migration `NormalizeUserEmails` normalized the emails stored before; it fails, changing nothing, if two users would share an address |
 | U8 | A password is stored only as a salted, slow hash (PBKDF2, ASP.NET Core Identity's V3 format, which carries its own parameters). A stored hash in an older format (the unsalted SHA-256 of before) or weaker than configured still signs the user in, and is replaced by a current hash in that same sign-in, saved once. A wrong password changes nothing. An unknown email costs the same hashing work as a real check, so the response time does not reveal it (U4, ADR-0025) | Port: `IPasswordHasher` (`PasswordVerificationResult.SuccessRehashNeeded`), adapter `PasswordHasher`. Entity: `ReplacePasswordHash`. Use case: `LoginUser` |
@@ -310,6 +310,13 @@ The repository `IShareRepository` also covers what the use cases need beyond one
 `HasActiveAsync(dataItemId, recipientUserId, now)` for S3, `RevokeAllForDataItemAsync` when an item is
 deleted, and `RemoveAllForUserAsync` (the user as recipient or as the one who shared) for account deletion.
 Every change is saved through `IUnitOfWork`.
+
+**Cascades** (ADR-0015), each in the same save as the deletion that causes it:
+- `DeleteDataItem` revokes every share of the deleted item at the moment of deletion
+  (`RevokeAllForDataItemAsync`); a share already revoked keeps its earlier revocation time, and shares of
+  other items are not touched. A refused delete revokes nothing.
+- `DeleteAccount` removes every share where the user is the recipient or the one who shared
+  (`RemoveAllForUserAsync`); other users' shares stay. A refused account deletion removes nothing.
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|

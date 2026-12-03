@@ -5,6 +5,7 @@ using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Organizations;
 using DataTrustHub.Domain.Policies;
 using DataTrustHub.Domain.Registrations;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 
 namespace DataTrustHub.Features.Tests.Administration.Helpers;
@@ -361,5 +362,51 @@ internal sealed class FakePasswordHasher : IPasswordHasher
         if (hashedPassword == HashPrefix + providedPassword) return PasswordVerificationResult.Success;
         if (hashedPassword == LegacyHashPrefix + providedPassword) return PasswordVerificationResult.SuccessRehashNeeded;
         return PasswordVerificationResult.Failed;
+    }
+}
+
+// Shares in memory, with the port's semantics for the two cascades (ADR-0015): revoking an item's shares goes
+// through Share.Revoke, so a share already revoked keeps its time; removing a user's shares takes those where the
+// user is the recipient or the one who shared. Each cascade call is recorded with the commits made before it, so a
+// test sees whether it was staged for the use case's single save
+internal sealed class FakeShareRepository(Func<int> commitsSoFar) : IShareRepository
+{
+    internal List<Share> Stored { get; } = [];
+    internal List<Share> Removed { get; } = [];
+    internal List<(Guid DataItemId, DateTime RevokedAt, int CommitsBefore)> RevokeAllForDataItemCalls { get; } = [];
+    internal List<(Guid UserId, int CommitsBefore)> RemoveAllForUserCalls { get; } = [];
+
+    internal Share Seed(Guid dataItemId, Guid recipientUserId, Guid sharedByUserId, DateTime sharedAt)
+    {
+        var share = Share.Create(dataItemId, recipientUserId, sharedByUserId, sharedAt, expiresAt: null).Value;
+        Stored.Add(share);
+        return share;
+    }
+
+    public Task<Share?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.SingleOrDefault(s => s.Id == id));
+
+    public Task<bool> HasActiveAsync(Guid dataItemId, Guid recipientUserId, DateTime now, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.Any(s => s.DataItemId == dataItemId && s.RecipientUserId == recipientUserId && s.IsActiveAt(now)));
+
+    public void Add(Share share) => Stored.Add(share);
+
+    public Task UpdateAsync(Share share, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task RevokeAllForDataItemAsync(Guid dataItemId, DateTime revokedAt, CancellationToken cancellationToken)
+    {
+        RevokeAllForDataItemCalls.Add((dataItemId, revokedAt, commitsSoFar()));
+        foreach (var share in Stored.Where(s => s.DataItemId == dataItemId))
+            share.Revoke(revokedAt);
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveAllForUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        RemoveAllForUserCalls.Add((userId, commitsSoFar()));
+        var removed = Stored.Where(s => s.RecipientUserId == userId || s.SharedByUserId == userId).ToList();
+        foreach (var share in removed) Stored.Remove(share);
+        Removed.AddRange(removed);
+        return Task.CompletedTask;
     }
 }

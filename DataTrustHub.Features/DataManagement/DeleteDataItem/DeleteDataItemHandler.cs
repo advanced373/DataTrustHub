@@ -2,6 +2,7 @@ using DataTrustHub.Domain.Abstractions;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Policies;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Features._Shared.Auditing;
 using DataTrustHub.Features._Shared.Messaging;
 using DataTrustHub.SharedKernel;
@@ -17,15 +18,19 @@ public class DeleteDataItemHandler(
     IDataItemRepository dataItems,
     IPolicyRepository policies,
     IMembershipRepository memberships,
+    IShareRepository shares,
     IUnitOfWork unitOfWork,
-    AuditScope auditScope)
+    AuditScope auditScope,
+    TimeProvider timeProvider)
     : ICommandHandler<DeleteDataItemCommand, Result<Guid>>
 {
     private readonly IDataItemRepository _dataItems = dataItems;
     private readonly IPolicyRepository _policies = policies;
     private readonly IMembershipRepository _memberships = memberships;
+    private readonly IShareRepository _shares = shares;
     private readonly IUnitOfWork _unitOfWork = unitOfWork;
     private readonly AuditScope _auditScope = auditScope;
+    private readonly TimeProvider _timeProvider = timeProvider;
 
     public async Task<Result<Guid>> Handle(
         DeleteDataItemCommand command,
@@ -41,7 +46,10 @@ public class DeleteDataItemHandler(
         if (deleted.IsFailure)
             return Result.Failure<Guid>(deleted.Error);
 
+        // Deleting the item ends all its shares in the same save (ADR-0015); one already revoked keeps its time
         await _dataItems.UpdateAsync(dataItem, cancellationToken);
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
+        await _shares.RevokeAllForDataItemAsync(command.DataItemId, now, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(command.DataItemId);
     }

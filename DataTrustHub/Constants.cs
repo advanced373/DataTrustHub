@@ -81,6 +81,7 @@ internal static class AdminRoutes
     internal const string Audit = "Admin/Audit";
     internal const string RegistrationRequests = "Admin/RegistrationRequests";
     internal const string Create = "Create";
+    internal const string Edit = "{id:guid}/Edit";
     internal const string Delete = "{id:guid}/Delete";
     internal const string AppointAdmin = "{id:guid}/AppointAdmin";
     internal const string Approve = "{id:guid}/Approve";
@@ -98,9 +99,11 @@ internal static class OrganizationRoutes
     internal const string RemoveMember = "{organizationId:guid}/Members/{userId:guid}/Remove";
     internal const string Policies = "{organizationId:guid}/Policies";
     internal const string CreatePolicy = "{organizationId:guid}/Policies/Create";
+    internal const string EditPolicy = "{organizationId:guid}/Policies/{policyId:guid}/Edit";
     internal const string DeletePolicy = "{organizationId:guid}/Policies/{policyId:guid}/Delete";
     internal const string Clearances = "{organizationId:guid}/Clearances";
     internal const string GrantClearance = "{organizationId:guid}/Clearances/Grant";
+    internal const string EditClearance = "{organizationId:guid}/Clearances/{clearanceId:guid}/Edit";
     internal const string RevokeClearance = "{organizationId:guid}/Clearances/{clearanceId:guid}/Revoke";
     internal const string Audit = "{organizationId:guid}/Audit";
 }
@@ -153,9 +156,12 @@ internal static class AuditActions
         "LeaveOrganization",
         "AppointOrganizationAdmin",
         "CreatePolicy",
+        "RenamePolicy",
         "DeletePolicy",
         "CreateClearance",
+        "UpdateClearance",
         "DeleteClearance",
+        "RenameOrganization",
         "DeleteOrganization",
         "AddDataItem",
         "DeleteDataItem",
@@ -166,6 +172,7 @@ internal static class AuditActions
     internal static readonly IReadOnlyList<string> TenantLevel =
     [
         "CreateOrganization",
+        "RenameOrganization",
         "DeleteOrganization",
         "AppointOrganizationAdmin",
         "CreateAccount",
@@ -260,6 +267,7 @@ internal static class Messages
     internal const string RegistrationRejected = "Registration of {0} rejected.";
     internal const string AccountDeleted = "Account deleted. Its clearances were removed and its data was deleted.";
     internal const string OrganizationCreated = "Organization \"{0}\" created.";
+    internal const string OrganizationRenamed = "Organization renamed to \"{0}\".";
     internal const string OrganizationDeleted = "Organization deleted.";
     internal const string OrganizationNotFound = "The organization was not found.";
     internal const string OrganizationAdminAppointed = "{0} was appointed organization admin.";
@@ -270,8 +278,10 @@ internal static class Messages
     internal const string MemberRoleChanged = "Role changed to {0}.";
     internal const string MemberRemoved = "Member removed. Their clearances in this organization were revoked.";
     internal const string PolicyCreated = "Policy \"{0}\" created.";
+    internal const string PolicyRenamed = "Policy renamed to \"{0}\".";
     internal const string PolicyDeleted = "Policy deleted.";
     internal const string ClearanceGranted = "Clearance granted to {0}.";
+    internal const string ClearanceChanged = "Clearance \"{0}\" changed.";
     internal const string ClearanceRevoked = "Clearance revoked.";
     internal const string DefaultClearanceName = "{0} on {1}";
     internal const string MemberRequired = "Select a member.";

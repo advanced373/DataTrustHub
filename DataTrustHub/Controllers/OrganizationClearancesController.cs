@@ -57,6 +57,33 @@ public class OrganizationClearancesController(IAdminApiClient adminApi, IUserSes
         return RedirectWithSuccess(message, nameof(Index), ControllerNames.OrganizationClearances, new { organizationId });
     }
 
+    // The form opens with the current name and level
+    [HttpGet(OrganizationRoutes.EditClearance)]
+    public async Task<IActionResult> Edit(Guid organizationId, Guid clearanceId, CancellationToken cancellationToken) =>
+        await EditFormAsync(organizationId, clearanceId, enteredModel: null, cancellationToken);
+
+    // A refusal, such as one's own clearance (C8), is shown on the form with the entered values; a clearance
+    // that no longer exists goes back to the clearances page
+    [HttpPost(OrganizationRoutes.EditClearance)]
+    public async Task<IActionResult> Edit(
+        Guid organizationId, Guid clearanceId, EditClearanceViewModel model, CancellationToken cancellationToken)
+    {
+        var isKnownLevel = TryFindLevel(model.LevelPriority, out var level);
+        if (model.LevelPriority is not null && !isKnownLevel)
+            ModelState.AddModelError(nameof(model.LevelPriority), Messages.LevelRequired);
+
+        Task<IActionResult> ShowForm() => EditFormAsync(organizationId, clearanceId, model, cancellationToken);
+        if (!ModelState.IsValid) return await ShowForm();
+
+        var change = new ClearanceChange(model.Name.Trim(), level.Name, level.Priority);
+        var result = await AdminApi.UpdateClearanceAsync(organizationId, clearanceId, change, cancellationToken);
+        if (result.IsNotFound) return await BackToClearancesAsync(organizationId, result);
+        if (!result.IsSuccess) return await ShowFormWithApiErrorsAsync(result, ShowForm);
+
+        var message = string.Format(Messages.ClearanceChanged, change.Name);
+        return RedirectWithSuccess(message, nameof(Index), ControllerNames.OrganizationClearances, new { organizationId });
+    }
+
     [HttpPost(OrganizationRoutes.RevokeClearance)]
     public async Task<IActionResult> Revoke(Guid organizationId, Guid clearanceId, CancellationToken cancellationToken)
     {
@@ -83,6 +110,48 @@ public class OrganizationClearancesController(IAdminApiClient adminApi, IUserSes
         model.Policies = lookups.Value!.Policies;
         return View(nameof(Grant), model);
     }
+
+    // The form is shown only in an organization the user is an organization admin of; anyone else goes back
+    // to the organizations list, as from the Grant form. An unknown clearance goes back to the clearances
+    // page. After a refusal the entered name and level stay; otherwise the clearance's current ones are shown
+    private async Task<IActionResult> EditFormAsync(
+        Guid organizationId, Guid clearanceId, EditClearanceViewModel? enteredModel, CancellationToken cancellationToken)
+    {
+        var organization = await AdministeredOrganizationAsync(organizationId, cancellationToken);
+        if (!organization.IsSuccess) return await BackToMyOrganizationsAsync(organization);
+
+        var clearance = await AdminApi.GetClearanceAsync(organizationId, clearanceId, cancellationToken);
+        if (!clearance.IsSuccess) return await BackToClearancesAsync(organizationId, clearance);
+
+        var model = enteredModel ?? new EditClearanceViewModel
+        {
+            Name = clearance.Value!.Name,
+            LevelPriority = clearance.Value!.ClassificationLevelPriority
+        };
+        return await EditViewAsync(organization.Value!, clearance.Value!, model, cancellationToken);
+    }
+
+    // The clearance's user and policy are shown by email and name, read-only
+    private async Task<IActionResult> EditViewAsync(
+        MyOrganizationResponse organization, ClearanceResponse clearance, EditClearanceViewModel model,
+        CancellationToken cancellationToken)
+    {
+        var lookups = await LoadLookupsAsync(organization.OrganizationId, cancellationToken);
+        if (!lookups.IsSuccess) return await BackToMyOrganizationsAsync(lookups);
+
+        model.OrganizationId = organization.OrganizationId;
+        model.ClearanceId = clearance.Id;
+        model.OrganizationName = organization.OrganizationName;
+        model.MemberEmail = EmailOf(clearance.UserId, lookups.Value!);
+        model.PolicyName = lookups.Value!.Policies.FirstOrDefault(policy => policy.Id == clearance.PolicyId)?.Name
+            ?? Messages.UnknownPolicy;
+        return View(nameof(Edit), model);
+    }
+
+    // A failed load or a 404, such as a clearance revoked meanwhile, is shown as an alert on the clearances page
+    private Task<IActionResult> BackToClearancesAsync<T>(Guid organizationId, ApiResult<T> failure) =>
+        RedirectWithOutcomeAsync(
+            failure, string.Empty, nameof(Index), ControllerNames.OrganizationClearances, new { organizationId });
 
     // The organization's members (for emails and the grantee list) and policies, each sorted by name
     private async Task<ApiResult<Lookups>> LoadLookupsAsync(Guid organizationId, CancellationToken cancellationToken)

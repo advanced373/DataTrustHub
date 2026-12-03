@@ -29,6 +29,34 @@ public class OrganizationsController(IAdminApiClient adminApi, IUserSessionServi
         return RedirectWithSuccess(string.Format(Messages.OrganizationCreated, model.Name), nameof(Index), ControllerNames.Organizations);
     }
 
+    // The form opens with the current name; an unknown organization goes back to the list
+    [HttpGet(AdminRoutes.Edit)]
+    public async Task<IActionResult> Edit(Guid id, CancellationToken cancellationToken)
+    {
+        var organization = await adminApi.GetOrganizationAsync(id, cancellationToken);
+        if (!organization.IsSuccess)
+            return await RedirectWithOutcomeAsync(organization, string.Empty, nameof(Index), ControllerNames.Organizations);
+
+        return View(new EditOrganizationViewModel { OrganizationId = id, Name = organization.Value!.Name });
+    }
+
+    // A refusal, such as a name already in use, is shown on the form with the entered name; an organization
+    // that no longer exists goes back to the list
+    [HttpPost(AdminRoutes.Edit)]
+    public async Task<IActionResult> Edit(Guid id, EditOrganizationViewModel model, CancellationToken cancellationToken)
+    {
+        model.OrganizationId = id;
+        if (!ModelState.IsValid) return View(model);
+
+        var name = model.Name.Trim();
+        var result = await adminApi.RenameOrganizationAsync(id, name, cancellationToken);
+        if (result.IsNotFound)
+            return await RedirectWithOutcomeAsync(result, string.Empty, nameof(Index), ControllerNames.Organizations);
+        if (!result.IsSuccess) return await HandleFailureAsync(result, model);
+
+        return RedirectWithSuccess(string.Format(Messages.OrganizationRenamed, name), nameof(Index), ControllerNames.Organizations);
+    }
+
     [HttpPost(AdminRoutes.Delete)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {

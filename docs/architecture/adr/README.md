@@ -46,3 +46,4 @@ Status values: `Proposed`, `Accepted`, `Superseded by ADR-NNNN`, `Deprecated`.
 | [0028](0028-pbkdf2-password-hashing-with-rehash-on-sign-in.md) | Passwords are hashed with PBKDF2 (ASP.NET Core Identity) and re-hashed on sign-in | Accepted | 2026-11-04 |
 | [0029](0029-what-may-be-updated-on-organizations-policies-and-clearances.md) | What may be updated on organizations, policies and clearances, and by whom | Accepted | 2026-11-06 |
 | [0030](0030-independent-prs-instead-of-stacks.md) | Every PR is independent and targets `develop`; no stacked PRs | Accepted | 2026-11-10 |
+| [0031](0031-share-recipient-by-email.md) | The owner names a share's recipient by email, with one answer for every refused recipient | Accepted | 2026-12-03 |

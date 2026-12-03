@@ -49,8 +49,8 @@ authorization policies.
 - **Commands** (change state) load an aggregate through its `I*Repository`, call the entity's behaviour
   (business rules live in the entities) and save once with `IUnitOfWork.SaveChangesAsync`. They never see
   `DContext` or `Db*` types.
-- **Queries** (read only) in DataManagement read through the `IDataItemQueries` and
-  `IClassificationOptionQueries` ports. In Administration, the organization, membership, policy,
+- **Queries** (read only) in DataManagement read through the `IDataItemQueries`,
+  `IClassificationOptionQueries` and `IShareQueries` ports. In Administration, the organization, membership, policy,
   clearance, account, user lookup, registration request and audit record queries (`GetOrganization`,
   `ListOrganizations`, `ListMembers`, `ListMyOrganizations`, `GetPolicy`, `ListPolicies`, `GetClearance`,
   `ListClearances`, `GetAccount`, `ListAccounts`, `FindUserByEmail`, `ListRegistrationRequests`,
@@ -61,7 +61,8 @@ authorization policies.
   Infrastructure reads `DContext` with `AsNoTracking`. For the caller's access check a query may also
   load an aggregate through its repository: `ListMembers`, `FindUserByEmail`, `GetPolicy`, `ListPolicies`,
   `GetClearance`, `ListClearances` and `ListOrganizationAuditRecords` load the caller's membership through
-  `IMembershipRepository`, and never change or save it. One exception: `ListRegistrationRequests` calls
+  `IMembershipRepository`, and never change or save it; `ListDataItemShares` loads the data item, its policy
+  and the caller's membership in its organization the same way, for S1. One exception: `ListRegistrationRequests` calls
   `IRegistrationRequestRepository.RemoveExpiredAsync` before reading, the lazy purge of ADR-0026 §5. No handler sees `DContext`, `Db*` or EF Core
   (ADR-0012 step 4, #74); the SQL form of the data item read and delete rule (`DataAccess`) is internal
   to Infrastructure. The architecture tests check these rules for the whole project (ADR-0012 step 5).

@@ -1,4 +1,5 @@
 using DataTrustHub.Domain.Clearances;
+using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Shares;
 using DataTrustHub.SharedKernel;
 
@@ -114,5 +115,16 @@ public sealed class DataItem
         if (!IsClassified || !requesterRights.ItsOrganizationExists) return isOwner;
 
         return (isOwner && requesterRights.IsMemberOfItsOrganization) || requesterRights.IsOrgAdminOfItsOrganization;
+    }
+
+    // Invariant S1: only the owner shares the item or revokes its shares, never once it is deleted. A classified
+    // item belongs to its organization (its policy's organization): its owner shares it only while a member there
+    // (any role). requesterMembership is the requester's membership in that organization, or null when they are
+    // not a member or the policy no longer exists; it is not used for a personal item
+    public bool IsShareableBy(Guid requesterId, Membership? requesterMembership)
+    {
+        if (IsDeleted || requesterId != OwnerUserId) return false;
+
+        return !IsClassified || requesterMembership is not null;
     }
 }

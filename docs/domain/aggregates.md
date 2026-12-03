@@ -268,6 +268,9 @@ name.
 - `IsReadableBy(userId, userClearances)`
 - `MarkDeleted(requesterId, requesterRights)`. `DeletionRights` carries what the item cannot know: whether its
   organization still exists, and whether the requester is a member or an organization admin there
+- `IsShareableBy(requesterId, requesterMembership)` (S1): only the owner of an item that is not deleted shares it
+  or revokes its shares; for a classified item, only while a member (any role) of its organization. The use case
+  passes the requester's membership there, or null when they are not a member or the policy no longer exists
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
@@ -306,6 +309,11 @@ It is its own aggregate, not part of `DataItem`: a share is created and revoked 
 - `Revoke(revokedAt)` sets `RevokedAt`. A share already revoked answers `Share.NotFound`, as if it did not
   exist, and keeps its first revocation time.
 
+**Use cases:** `ShareDataItem` (`POST /data/{id}/shares` with `{ recipientEmail, expiresAt? }`, 201 with
+`{ shareId }`) names the recipient by email and is rate limited by the `UserLookup` policy; `RevokeShare`
+(`DELETE /data/{id}/shares/{shareId}`, 204). Both are audited with the data item as target and, for a
+classified item, the organization of its policy (ADR-0016, ADR-0031).
+
 The repository `IShareRepository` also covers what the use cases need beyond one share:
 `HasActiveAsync(dataItemId, recipientUserId, now)` for S3, `RevokeAllForDataItemAsync` when an item is
 deleted, and `RemoveAllForUserAsync` (the user as recipient or as the one who shared) for account deletion.
@@ -320,9 +328,9 @@ Every change is saved through `IUnitOfWork`.
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
-| S1 | Only the owner shares or revokes. For a classified item, only while a member of its organization | Use case: share / revoke (planned, #3) |
-| S2 | A classified item is shared only with a recipient whose clearance allows reading it | Use case: share (planned, #3), through `Clearance.Allows` |
-| S3 | At most one active share per data item and recipient | Use case: share (planned, #3), through `IShareRepository.HasActiveAsync` |
+| S1 | Only the owner shares or revokes. For a classified item, only while a member of its organization. A deleted item is neither shared nor are its shares revoked | Entity: `DataItem.IsShareableBy`. Use case: `ShareDataItem` and `RevokeShare` gather the requester's membership in the item's organization (`IPolicyRepository`, `IMembershipRepository`). Anyone else gets 404: `DataItem.NotFound` on share, `Share.NotFound` on revoke, as for a missing item or share, a share of another item, or a share already revoked |
+| S2 | A classified item is shared only with a recipient whose clearance allows reading it | Use case: `ShareDataItem`, through `Clearance.Allows` → `Share.InvalidRecipient` (400). An unknown email and the owner's own email get the same answer, so it never says why (ADR-0031) |
+| S3 | At most one active share per data item and recipient | Use case: `ShareDataItem`, through `IShareRepository.HasActiveAsync` → `Share.AlreadyShared` (409). A revoked or expired earlier share does not count |
 | S4 | An expiry date, if given, is later than the moment of sharing | Entity: `Create` → `Share.ExpiryNotAfterSharedAt` (400) |
 | S5 | A share is active if it is not revoked, not expired, and its data item is not deleted | Entity: `IsActiveAt` (revocation and expiry); `IShareRepository.HasActiveAsync` applies the same comparison in the database. The deleted item is checked by the read rule (D3″) |
 

@@ -7,7 +7,7 @@ namespace DataTrustHub.Features.Tests.Shared;
 
 // AC3 of #119: every endpoint that reads the caller id answers exactly as before when the id is missing or
 // malformed: 401 with an empty body, from the endpoint itself (the caller is an authenticated platform admin, so
-// the route's authorization passes). All 25 endpoints that read the caller id are covered, not a sample: each is
+// the route's authorization passes). All 27 endpoints that read the caller id are covered, not a sample: each is
 // one row below, so no endpoint is left to an argument that it behaves like another
 public abstract class CallerIdEndpointTests<TFactory>(TFactory factory) : IClassFixture<TFactory>
     where TFactory : CallerClaimsApiFactory
@@ -63,7 +63,9 @@ public abstract class CallerIdEndpointTests<TFactory>(TFactory factory) : IClass
         ["DeleteDataItem"] = () => new HttpRequestMessage(HttpMethod.Delete, $"/data/{OtherId}"),
         ["GetDataItem"] = () => new HttpRequestMessage(HttpMethod.Get, $"/data/{OtherId}"),
         ["ListClassificationOptions"] = () => new HttpRequestMessage(HttpMethod.Get, "/data/classification-options"),
-        ["ListDataItems"] = () => new HttpRequestMessage(HttpMethod.Get, "/data")
+        ["ListDataItems"] = () => new HttpRequestMessage(HttpMethod.Get, "/data"),
+        ["RevokeShare"] = () => new HttpRequestMessage(HttpMethod.Delete, $"/data/{OtherId}/shares/{OtherId}"),
+        ["ShareDataItem"] = () => Json(HttpMethod.Post, $"/data/{OtherId}/shares", new { RecipientEmail = TargetEmail })
     };
 
     public static TheoryData<string> Endpoints => new(Requests.Keys);

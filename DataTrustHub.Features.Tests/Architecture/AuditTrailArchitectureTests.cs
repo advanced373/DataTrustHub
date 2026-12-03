@@ -6,6 +6,8 @@ using DataTrustHub.Features.Administration.FindUserByEmail;
 using DataTrustHub.Features.Authentication.LoginUser;
 using DataTrustHub.Features.DataManagement.AddDataItem;
 using DataTrustHub.Features.DataManagement.DeleteDataItem;
+using DataTrustHub.Features.DataManagement.RevokeShare;
+using DataTrustHub.Features.DataManagement.ShareDataItem;
 using DataTrustHub.SharedKernel;
 using Xunit;
 using static DataTrustHub.Features.Tests.Architecture.ArchitectureConstants;
@@ -61,9 +63,10 @@ public class AuditTrailArchitectureTests
     }
 
     // AC6: "Do not add AuditScope anywhere else"; #122 adds FindUserByEmail, which sets the found user as target,
-    // and #134 adds LoginUser, which sets the signed-in user as actor
+    // #134 adds LoginUser, which sets the signed-in user as actor, and #3 adds ShareDataItem and RevokeShare, which set
+    // the organization of a classified item's policy as DeleteDataItem does
     [Fact]
-    public void OnlyAddAndDeleteDataItemFindUserByEmailAndLoginUserHandlers_DependOnAuditScope()
+    public void OnlyDataItemShareFindUserByEmailAndLoginUserHandlers_DependOnAuditScope()
     {
         var dependents = FeaturesAssembly.GetTypes()
             .Where(t => t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -72,7 +75,11 @@ public class AuditTrailArchitectureTests
             .ToHashSet();
 
         Assert.Equal(
-            new HashSet<Type> { typeof(AddDataItemHandler), typeof(DeleteDataItemHandler), typeof(FindUserByEmailHandler), typeof(LoginUserHandler) },
+            new HashSet<Type>
+            {
+                typeof(AddDataItemHandler), typeof(DeleteDataItemHandler), typeof(ShareDataItemHandler), typeof(RevokeShareHandler),
+                typeof(FindUserByEmailHandler), typeof(LoginUserHandler)
+            },
             dependents);
     }
 

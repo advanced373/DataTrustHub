@@ -4,8 +4,9 @@ using Microsoft.EntityFrameworkCore;
 namespace DataTrustHub.Infrastructure.Persistance.ReadModels;
 
 // Projects straight to the read models in SQL, untracked; the read and delete rules are the SQL forms in
-// DataAccess, so no item is filtered on the client
-internal sealed class DataItemQueries(DContext db) : IDataItemQueries
+// DataAccess, so no item is filtered on the client. The clock gives the read rule its now (UTC), against
+// which a share is active
+internal sealed class DataItemQueries(DContext db, TimeProvider timeProvider) : IDataItemQueries
 {
     public async Task<IReadOnlyList<DataItemListEntry>> ListReadableAsync(
         Guid requesterId,
@@ -13,7 +14,7 @@ internal sealed class DataItemQueries(DContext db) : IDataItemQueries
     {
         var deletable = db.DataItems.DeletableBy(db, requesterId);
         return await (
-                from item in db.DataItems.AsNoTracking().VisibleTo(db, requesterId)
+                from item in db.DataItems.AsNoTracking().VisibleTo(db, requesterId, Now)
                 join owner in db.Users on item.OwnerUserId equals owner.Id into owners
                 from owner in owners.DefaultIfEmpty()
                 join policy in db.Policies on item.PolicyId equals policy.Id into policies
@@ -40,7 +41,7 @@ internal sealed class DataItemQueries(DContext db) : IDataItemQueries
     {
         var deletable = db.DataItems.DeletableBy(db, requesterId);
         return (
-                from candidate in db.DataItems.AsNoTracking().VisibleTo(db, requesterId)
+                from candidate in db.DataItems.AsNoTracking().VisibleTo(db, requesterId, Now)
                 where candidate.Id == dataItemId
                 join policy in db.Policies on candidate.PolicyId equals policy.Id into policies
                 from policy in policies.DefaultIfEmpty()
@@ -67,4 +68,7 @@ internal sealed class DataItemQueries(DContext db) : IDataItemQueries
                 .Select(policy => (Guid?)policy.OrganizationId)
                 .FirstOrDefault()))
             .FirstOrDefaultAsync(cancellationToken);
+
+    // UTC, as the share times are stored
+    private DateTime Now => timeProvider.GetUtcNow().UtcDateTime;
 }

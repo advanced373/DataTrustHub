@@ -273,8 +273,8 @@ name.
 |---|---|---|
 | D1 | A data item is either personal (no policy, no level) or classified (policy and a standard level together). A partial or unknown classification is rejected, never downgraded to personal | Entity: the two factory methods. Use case: `AddDataItem` (`DataItem.IncompleteClassification`, `DataItem.UnknownClassificationLevel`), and Validator. Database: check constraint `CK_DataItems_Classification` (`PolicyId` and `ClassificationPriority` both empty or both set, soft-deleted rows included); the factories make it unreachable from the use cases, so a violation is not mapped to a domain error |
 | D2 | An owner may classify only under a policy they hold a clearance on, and at most at that clearance's level | Entity: `CreateClassified` → `DataItem.NotCleared` (400) |
-| D3′ | **Read rule:** a classified item is readable only by a holder of a clearance on its policy at or above its level; its owner has no special right on it. A personal item is readable only by its owner. A deleted item is readable by no one (ADR-0014) | Entity: `IsReadableBy`. Its SQL form is `DataAccess.VisibleTo` (Infrastructure, `Persistance/ReadModels`), used by the read side `IDataItemQueries` for list and download. `ReadRuleEquivalenceTests` proves both forms agree (#99) |
-| D4 | **Need-to-know:** admins have no bypass. An unreadable item answers 404 (`DataItem.NotFound`), so its existence is not revealed | Entity (D3′) and use cases `GetDataItem`, `ListDataItems` |
+| D3″ | **Read rule:** a classified item is readable only by a holder of a clearance on its policy at or above its level; its owner has no special right on it, and a share of it gives none either. A personal item is readable by its owner and by the recipient of an active share of it. A deleted item is readable by no one (ADR-0014, ADR-0015) | Entity: `IsReadableBy`, given the user's clearances and shares and the current time. Its SQL form is `DataAccess.VisibleTo` (Infrastructure, `Persistance/ReadModels`), used by the read side `IDataItemQueries` for list and download. `ReadRuleEquivalenceTests` proves both forms agree (#99) |
+| D4 | **Need-to-know:** admins have no bypass. An unreadable item answers 404 (`DataItem.NotFound`), so its existence is not revealed | Entity (D3″) and use cases `GetDataItem`, `ListDataItems` |
 | D5′ | **Delete rule:** a personal item is deleted by its owner only. A classified item belongs to its organization (its policy's organization): it is deleted by its owner while they are a member of that organization (any role), or by an organization admin of that organization, even one who cannot read it. A classified item whose policy no longer exists is deleted by its owner only. Anyone else, or deleting twice, gets 404, so the item's existence is not revealed (ADR-0014) | Entity: `MarkDeleted`. Use case: `DeleteDataItem` gathers the requester's rights (`IPolicyRepository`, `IMembershipRepository`). Its SQL form is `DataAccess.DeletableBy` (Infrastructure, `Persistance/ReadModels`), used by `IDataItemQueries` for the `canDelete` flag of list and download |
 | D6 | A file is required and is at most 100 MB. Its name is at most 512 characters | Use case: `AddDataItem` (`DataItem.NoFileProvided`, `DataItem.FileTooLarge`), and Validator |
 | D7 | The owner must be an existing user | Use case: `AddDataItem` (`DataItem.UserNotFound`) |
@@ -324,7 +324,7 @@ Every change is saved through `IUnitOfWork`.
 | S2 | A classified item is shared only with a recipient whose clearance allows reading it | Use case: share (planned, #3), through `Clearance.Allows` |
 | S3 | At most one active share per data item and recipient | Use case: share (planned, #3), through `IShareRepository.HasActiveAsync` |
 | S4 | An expiry date, if given, is later than the moment of sharing | Entity: `Create` → `Share.ExpiryNotAfterSharedAt` (400) |
-| S5 | A share is active if it is not revoked, not expired, and its data item is not deleted | Entity: `IsActiveAt` (revocation and expiry); `IShareRepository.HasActiveAsync` applies the same comparison in the database. The deleted item is checked by the read rule (D3″, planned, #3) |
+| S5 | A share is active if it is not revoked, not expired, and its data item is not deleted | Entity: `IsActiveAt` (revocation and expiry); `IShareRepository.HasActiveAsync` applies the same comparison in the database. The deleted item is checked by the read rule (D3″) |
 
 Database: table `Shares`, indexed on `RecipientUserId` (*Shared with me*) and on (`DataItemId`,
 `RecipientUserId`) (S3). A foreign key to `DataItems`; none to `Users`, as for `DataItem.OwnerUserId`, so a
@@ -376,12 +376,12 @@ These are findings, not decisions. Each one needs an issue before it changes.
 - **Clearance levels are free-form** (C4): any name, and any priority from 0 upwards. Data items,
   however, use only the standard levels. Should a clearance accept only `ClassificationLevel.Standard`?
 - **Deleting a policy ignores its data items** (P3 checks clearances only). Classified items under a
-  deleted policy become readable by no one, because no clearance on that policy remains (D3′). They
+  deleted policy become readable by no one, because no clearance on that policy remains (D3″). They
   have no organization any more, so no organization admin can delete them and membership cannot be
   checked: only their owner can delete them (D5′), by id through the API, since no page lists them.
 - **An organization admin without a clearance cannot see what they may delete** (D5′). They can delete
   a classified item of their organization only by its id through the API: the WebApp lists readable
-  items only (D3′), because the names of unreadable items can be sensitive.
+  items only (D3″), because the names of unreadable items can be sensitive.
 - **Two error codes for one rule** (U1): `User.EmailAlreadyInUse` on register and
   `Account.EmailAlreadyInUse` on admin create.
 - **M2 is checked, not locked:** the last-organization-admin rule is checked in the use case

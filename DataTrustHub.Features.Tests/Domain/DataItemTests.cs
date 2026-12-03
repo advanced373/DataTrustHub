@@ -1,12 +1,14 @@
 using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
+using DataTrustHub.Domain.Shares;
 using Xunit;
 
 namespace DataTrustHub.Features.Tests.Domain;
 
 // The DataItem rules on the entity, without HTTP or a database: upload within the owner's clearance,
-// the read rule D3' (ADR-0014): classified items are read only through a clearance, owner included, and the
+// the read rule D3'' (ADR-0014, ADR-0015): a personal item is read by its owner and by the recipient of an active
+// share of it; a classified item only through a clearance, owner and share recipients included; and the
 // delete rule D5': a classified item is deleted by its owner while a member of its organization, or by an
 // organization admin of its organization; a personal one by its owner only
 public class DataItemTests
@@ -19,6 +21,11 @@ public class DataItemTests
     private static readonly ClassificationLevel Confidential = ClassificationLevel.FindStandard(2)!;
     private static readonly ClassificationLevel Secret = ClassificationLevel.FindStandard(3)!;
     private static readonly ClassificationLevel TopSecret = ClassificationLevel.FindStandard(4)!;
+    private static readonly DateTime Now = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime SharedAt = Now - TimeSpan.FromDays(2);
+    private static readonly TimeSpan OneTick = TimeSpan.FromTicks(1);
+    private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
+    private static readonly Share[] NoShares = [];
 
     [Fact]
     public void CreateClassified_WithinOwnersClearance_SetsPolicyLevelAndMarking()
@@ -44,8 +51,8 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Secret)]));
-        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Confidential)]));
+        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Secret)], NoShares, Now));
+        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Confidential)], NoShares, Now));
     }
 
     [Fact]
@@ -53,9 +60,9 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Internal)]));
-        Assert.False(item.IsReadableBy(Reader, [Clearance.Grant("other", Reader, Guid.NewGuid(), Secret)]));
-        Assert.False(item.IsReadableBy(Reader, [Grant(Owner, Secret)]));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Internal)], NoShares, Now));
+        Assert.False(item.IsReadableBy(Reader, [Clearance.Grant("other", Reader, Guid.NewGuid(), Secret)], NoShares, Now));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Owner, Secret)], NoShares, Now));
     }
 
     // D3': the owner of a classified item has no bypass, they read it only through a clearance
@@ -64,8 +71,8 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.False(item.IsReadableBy(Owner, []));
-        Assert.False(item.IsReadableBy(Owner, [Grant(Reader, Secret)]));
+        Assert.False(item.IsReadableBy(Owner, [], NoShares, Now));
+        Assert.False(item.IsReadableBy(Owner, [Grant(Reader, Secret)], NoShares, Now));
     }
 
     [Fact]
@@ -73,7 +80,7 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, Internal)]));
+        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, Internal)], NoShares, Now));
     }
 
     [Fact]
@@ -81,7 +88,7 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.False(item.IsReadableBy(Owner, [Clearance.Grant("other", Owner, Guid.NewGuid(), Secret)]));
+        Assert.False(item.IsReadableBy(Owner, [Clearance.Grant("other", Owner, Guid.NewGuid(), Secret)], NoShares, Now));
     }
 
     [Fact]
@@ -89,8 +96,8 @@ public class DataItemTests
     {
         var item = Classified(Confidential);
 
-        Assert.True(item.IsReadableBy(Owner, [Grant(Owner, Confidential)]));
-        Assert.True(item.IsReadableBy(Owner, [Grant(Owner, Secret)]));
+        Assert.True(item.IsReadableBy(Owner, [Grant(Owner, Confidential)], NoShares, Now));
+        Assert.True(item.IsReadableBy(Owner, [Grant(Owner, Secret)], NoShares, Now));
     }
 
     [Fact]
@@ -98,7 +105,7 @@ public class DataItemTests
     {
         var item = DataItem.CreatePersonal("p.txt", 1, "eA==", Owner);
 
-        Assert.True(item.IsReadableBy(Owner, []));
+        Assert.True(item.IsReadableBy(Owner, [], NoShares, Now));
     }
 
     [Fact]
@@ -106,8 +113,8 @@ public class DataItemTests
     {
         var item = DataItem.CreatePersonal("p.txt", 1, "eA==", Owner);
 
-        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Secret)]));
-        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, TopSecret), Grant(Owner, TopSecret)]));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Secret)], NoShares, Now));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, TopSecret), Grant(Owner, TopSecret)], NoShares, Now));
     }
 
     [Fact]
@@ -116,8 +123,8 @@ public class DataItemTests
         var item = Classified(Confidential);
         item.MarkDeleted(Owner, MemberRights(Owner));
 
-        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, TopSecret)]));
-        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, TopSecret)]));
+        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, TopSecret)], NoShares, Now));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, TopSecret)], NoShares, Now));
     }
 
     [Fact]
@@ -126,7 +133,127 @@ public class DataItemTests
         var item = DataItem.CreatePersonal("p.txt", 1, "eA==", Owner);
         item.MarkDeleted(Owner, DeletionRights.WithoutOrganization);
 
-        Assert.False(item.IsReadableBy(Owner, []));
+        Assert.False(item.IsReadableBy(Owner, [], NoShares, Now));
+    }
+
+    // --- D3'': shares of personal items (#3, ADR-0015) ---
+
+    [Fact]
+    public void IsReadableBy_PersonalItemRecipientOfActiveShareWithoutExpiry_ReturnsTrue()
+    {
+        var item = Personal();
+
+        Assert.True(item.IsReadableBy(Reader, [], [ShareOf(item, Reader, expiresAt: null)], Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_PersonalItemRecipientOfShareExpiringAfterNow_ReturnsTrue()
+    {
+        var item = Personal();
+
+        Assert.True(item.IsReadableBy(Reader, [], [ShareOf(item, Reader, Now + OneTick)], Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_PersonalItemRecipientOfRevokedShareNotYetExpired_ReturnsFalse()
+    {
+        var item = Personal();
+
+        Assert.False(item.IsReadableBy(Reader, [], [Revoked(ShareOf(item, Reader, Now + OneDay))], Now));
+    }
+
+    // AC2: ExpiresAt <= now gives nothing, the boundary included
+    [Fact]
+    public void IsReadableBy_PersonalItemRecipientOfShareExpiringExactlyNow_ReturnsFalse()
+    {
+        var item = Personal();
+
+        Assert.False(item.IsReadableBy(Reader, [], [ShareOf(item, Reader, Now)], Now));
+    }
+
+    // A revoked share and a later active one for the same item and recipient: the active one counts
+    [Fact]
+    public void IsReadableBy_PersonalItemRecipientOfRevokedAndOfActiveShare_ReturnsTrue()
+    {
+        var item = Personal();
+        Share[] shares = [Revoked(ShareOf(item, Reader, expiresAt: null)), ShareOf(item, Reader, expiresAt: null)];
+
+        Assert.True(item.IsReadableBy(Reader, [], shares, Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_PersonalItemActiveShareOfAnotherItem_ReturnsFalse()
+    {
+        var item = Personal();
+        var otherItem = Personal();
+
+        Assert.False(item.IsReadableBy(Reader, [], [ShareOf(otherItem, Reader, expiresAt: null)], Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_PersonalItemActiveShareToAnotherRecipient_ReturnsFalse()
+    {
+        var item = Personal();
+        var otherRecipient = Guid.NewGuid();
+
+        Assert.False(item.IsReadableBy(Reader, [], [ShareOf(item, otherRecipient, expiresAt: null)], Now));
+    }
+
+    // The owner still reads a personal item whatever shares exist, revoked or expired ones included
+    [Fact]
+    public void IsReadableBy_PersonalItemOwnerWithOnlyEndedSharesToOthers_ReturnsTrue()
+    {
+        var item = Personal();
+        Share[] shares = [Revoked(ShareOf(item, Reader, expiresAt: null)), ShareOf(item, Reader, Now - OneDay)];
+
+        Assert.True(item.IsReadableBy(Owner, [], shares, Now));
+    }
+
+    // AC4: a share of a classified item gives nothing; only a clearance decides
+    [Fact]
+    public void IsReadableBy_ClassifiedItemRecipientOfActiveShareWithoutClearance_ReturnsFalse()
+    {
+        var item = Classified(Confidential);
+
+        Assert.False(item.IsReadableBy(Reader, [], [ShareOf(item, Reader, expiresAt: null)], Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_ClassifiedItemRecipientOfActiveShareWithClearanceBelowLevel_ReturnsFalse()
+    {
+        var item = Classified(Confidential);
+
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Internal)], [ShareOf(item, Reader, expiresAt: null)], Now));
+    }
+
+    // The clearance alone decides: an ended share takes nothing away from a cleared reader
+    [Fact]
+    public void IsReadableBy_ClassifiedItemClearedRecipientOfRevokedShare_ReturnsTrue()
+    {
+        var item = Classified(Confidential);
+
+        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Secret)], [Revoked(ShareOf(item, Reader, expiresAt: null))], Now));
+    }
+
+    // AC5: a deleted item is read by no one, the recipient of an active share included
+    [Fact]
+    public void IsReadableBy_DeletedPersonalItemRecipientOfActiveShare_ReturnsFalse()
+    {
+        var item = Personal();
+        var share = ShareOf(item, Reader, expiresAt: null);
+        item.MarkDeleted(Owner, DeletionRights.WithoutOrganization);
+
+        Assert.False(item.IsReadableBy(Reader, [], [share], Now));
+    }
+
+    [Fact]
+    public void IsReadableBy_DeletedPersonalItemOwnerWithActiveShareToThemself_ReturnsFalse()
+    {
+        var item = Personal();
+        var share = ShareOf(item, Owner, expiresAt: null);
+        item.MarkDeleted(Owner, DeletionRights.WithoutOrganization);
+
+        Assert.False(item.IsReadableBy(Owner, [], [share], Now));
     }
 
     // --- D5': personal items ---
@@ -219,7 +346,7 @@ public class DataItemTests
     public void MarkDeleted_ClassifiedByOrgAdminWhoCannotRead_Succeeds()
     {
         var item = Classified(Secret);
-        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Internal)]));
+        Assert.False(item.IsReadableBy(Reader, [Grant(Reader, Internal)], NoShares, Now));
 
         Assert.True(item.MarkDeleted(Reader, OrgAdminRights(Reader)).IsSuccess);
     }
@@ -247,7 +374,7 @@ public class DataItemTests
     public void MarkDeleted_ClassifiedByOutsider_ReturnsNotFound()
     {
         var item = Classified(Confidential);
-        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Secret)]));
+        Assert.True(item.IsReadableBy(Reader, [Grant(Reader, Secret)], NoShares, Now));
 
         Assert.Equal(DataItemErrors.NotFound, item.MarkDeleted(Reader, DeletionRights.InOrganization(null)).Error);
         Assert.False(item.IsDeleted);
@@ -270,7 +397,7 @@ public class DataItemTests
 
         item.MarkDeleted(Reader, OrgAdminRights(Reader));
 
-        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, Secret)]));
+        Assert.False(item.IsReadableBy(Owner, [Grant(Owner, Secret)], NoShares, Now));
     }
 
     // --- D5': classified items whose policy no longer exists (no organization) ---
@@ -339,6 +466,17 @@ public class DataItemTests
     {
         if (role.IsOrgAdmin) return Membership.AppointOrgAdmin(userId, OrganizationId);
         return role.IsGuest ? Membership.AddGuest(userId, OrganizationId) : Membership.AddMember(userId, OrganizationId);
+    }
+
+    private static DataItem Personal() => DataItem.CreatePersonal("p.txt", 1, "eA==", Owner);
+
+    private static Share ShareOf(DataItem item, Guid recipientUserId, DateTime? expiresAt) =>
+        Share.Create(item.Id, recipientUserId, Owner, SharedAt, expiresAt).Value;
+
+    private static Share Revoked(Share share)
+    {
+        share.Revoke(SharedAt + OneDay);
+        return share;
     }
 
     private static DataItem Classified(ClassificationLevel level) =>

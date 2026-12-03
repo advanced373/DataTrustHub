@@ -1,0 +1,55 @@
+@using DataTrustHub.Controllers
+@model ListViewModel<DataTrustHub.Services.Api.SharedDataItemResponse>
+@{
+    ViewData["Title"] = "Shared with me";
+}
+
+<h1 class="h3 mb-1">Shared with me</h1>
+<p class="text-muted mb-4">Files other users shared with you. You can view and download them until the share ends.</p>
+
+<partial name="_ListError" model="Model.ErrorMessage" />
+
+@if (Model.Items.Count == 0 && Model.ErrorMessage is null)
+{
+    <div class="card shadow-sm">
+        <div class="card-body text-center py-5">
+            <i class="bi bi-people display-5 text-muted"></i>
+            <p class="mt-3 mb-0 text-muted">Nothing shared with you yet.</p>
+        </div>
+    </div>
+}
+else if (Model.Items.Count > 0)
+{
+    <div class="card shadow-sm">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Name</th>
+                    <th>Classification</th>
+                    <th>Owner</th>
+                    <th>Shared at</th>
+                    <th>Expires at</th>
+                    <th class="text-end">Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var item in Model.Items)
+                {
+                    <tr>
+                        <td><i class="bi bi-file-earmark"></i> @item.Name</td>
+                        <td><partial name="~/Views/Data/_ClassificationBadge.cshtml" model="item" /></td>
+                        <td>@item.OwnerEmail</td>
+                        <td class="small text-nowrap">@ShareDisplay.TimeOf(item.SharedAt)</td>
+                        <td class="small text-nowrap">@ShareDisplay.ExpiryOf(item.ExpiresAt)</td>
+                        <td class="text-end text-nowrap">
+                            <a class="btn btn-sm btn-outline-secondary" asp-controller="@ControllerNames.Data"
+                               asp-action="@nameof(DataController.Download)" asp-route-id="@item.DataItemId">
+                                <i class="bi bi-download"></i> Download
+                            </a>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

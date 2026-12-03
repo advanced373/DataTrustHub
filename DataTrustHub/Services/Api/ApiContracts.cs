@@ -28,6 +28,9 @@ internal sealed record CreateClearanceRequest(
 // The user and policy of a clearance never change; only its name and classification level do (ADR-0029)
 internal sealed record UpdateClearanceRequest(string Name, string ClassificationLevelName, int ClassificationLevelPriority);
 
+// ExpiresAt is in UTC; null means the share never expires (ADR-0015)
+internal sealed record ShareDataItemRequest(string RecipientEmail, DateTime? ExpiresAt);
+
 internal sealed record LoginResponse(string Token);
 
 internal sealed record UserCreatedResponse(Guid UserId);
@@ -36,6 +39,16 @@ internal sealed record UserCreatedResponse(Guid UserId);
 internal sealed record RegistrationRequestCreatedResponse(Guid RegistrationRequestId);
 
 internal sealed record DataItemCreatedResponse(Guid DataItemId);
+
+internal sealed record ShareCreatedResponse(Guid ShareId);
+
+// What the classification badge shows: personal items have no priority
+public interface IClassifiedItem
+{
+    string SecurityMarking { get; }
+
+    int? ClassificationPriority { get; }
+}
 
 // A data item the user may read; policy fields are null for a personal item. CanDelete says whether the
 // user may delete it (D5'), IsOwner whether they uploaded it
@@ -49,7 +62,25 @@ public sealed record DataItemResponse(
     string? PolicyName,
     string? OwnerEmail,
     bool IsOwner,
-    bool CanDelete);
+    bool CanDelete) : IClassifiedItem;
+
+// An active share of one of the user's data items; SharedAt and ExpiresAt are in UTC, ExpiresAt null when
+// the share never expires
+public sealed record ShareResponse(Guid ShareId, string RecipientEmail, DateTime SharedAt, DateTime? ExpiresAt);
+
+// A data item shared with the user through an active share; policy fields are null for a personal item.
+// SharedAt and ExpiresAt are in UTC, ExpiresAt null when the share never expires
+public sealed record SharedDataItemResponse(
+    Guid ShareId,
+    Guid DataItemId,
+    string Name,
+    long Size,
+    string SecurityMarking,
+    int? ClassificationPriority,
+    string? PolicyName,
+    string OwnerEmail,
+    DateTime SharedAt,
+    DateTime? ExpiresAt) : IClassifiedItem;
 
 // What the user may classify an upload as: all levels, and the policies they are cleared on
 public sealed record ClassificationOptionsResponse(

@@ -88,7 +88,7 @@ architecture that implements them is in ADR-0012 and [the architecture overview]
 | **Recipient** | The user a data item is shared with | `Share.RecipientUserId` |
 | **Active share** | A share that is not revoked, not expired, and whose data item is not deleted. Only an active share counts (S5) | `Share.IsActiveAt`, `IShareRepository.HasActiveAsync` |
 | **Expiry date** | When a share stops counting. Optional; when given, it is later than the moment of sharing (S4) | `Share.ExpiresAt` |
-| **Revoke a share** | The owner ends a share before its expiry date. A share already revoked answers 404, as if it did not exist. Deleting a data item revokes all its shares (planned, #3) | `Share.Revoke`, `IShareRepository.RevokeAllForDataItemAsync` |
+| **Revoke a share** | The owner ends a share before its expiry date. A share already revoked answers 404, as if it did not exist. Deleting a data item revokes all its shares; deleting an account removes the shares the user gave or received (`DeleteDataItem`, `DeleteAccount`) | `Share.Revoke`, `IShareRepository.RevokeAllForDataItemAsync` |
 | **Need-to-know** | An admin cannot bypass the read rule. A data item the user may not read answers 404, so its existence is not revealed | — |
 | **Download** | Opening one data item with its content (`GET /data/{id}`). Every download is recorded in the audit trail before the content is returned; if the record cannot be written, nothing is returned | `GetDataItem`, action `DataItem.Download` |
 | **Denied read** | An attempt to open a data item that exists (deleted or not) but that the read rule hides from the user. It answers 404 like a missing item, and is recorded with outcome *Denied* | `GetDataItem`, `AuditOutcome.Denied` |

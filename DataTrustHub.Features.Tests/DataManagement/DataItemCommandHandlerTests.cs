@@ -2,11 +2,13 @@ using DataTrustHub.Domain.Abstractions;
 using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 using DataTrustHub.Features._Shared.Auditing;
 using DataTrustHub.Features.DataManagement.AddDataItem;
 using DataTrustHub.Features.DataManagement.DeleteDataItem;
 using DataTrustHub.Features.Tests.Administration.Helpers;
+using DataTrustHub.Features.Tests.Helpers;
 using DataTrustHub.SharedKernel;
 using Microsoft.AspNetCore.Http;
 using Xunit;
@@ -39,6 +41,18 @@ public class DataItemCommandHandlerTests
     private readonly FakeMembershipRepository _memberships = new();
     private readonly FakeUnitOfWork _unitOfWork = new();
     private readonly AuditScope _auditScope = new();
+
+    // A fixed moment unlike the machine's clock, so the revocation time can only come from the TimeProvider
+    private static readonly DateTimeOffset DeletionMoment = new(2026, 11, 25, 14, 30, 0, TimeSpan.Zero);
+    private static readonly DateTime SharedAt = DeletionMoment.UtcDateTime.AddDays(-10);
+    private static readonly DateTime EarlierRevocation = DeletionMoment.UtcDateTime.AddDays(-3);
+    private readonly TestClock _clock = new(DeletionMoment);
+    private readonly FakeShareRepository _shares;
+
+    public DataItemCommandHandlerTests()
+    {
+        _shares = new FakeShareRepository(() => _unitOfWork.SaveCount);
+    }
 
     [Fact]
     public async Task AddDataItem_PersonalUpload_AddsItemAndCommitsOnce()
@@ -219,6 +233,118 @@ public class DataItemCommandHandlerTests
         var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(Guid.NewGuid(), _ownerId), default);
 
         Assert.Equal(DataItemErrors.NotFound, result.Error);
+        Assert.Equal(0, _unitOfWork.SaveCount);
+    }
+
+    // --- #3 step 2 (ADR-0015): deleting the item ends all its shares in the same save ---
+
+    // AC1: the shares are revoked at the TimeProvider's UTC now, staged before the single commit
+    [Fact]
+    public async Task DeleteDataItem_Owner_RevokesItsSharesAtNowBeforeTheSingleCommit()
+    {
+        var item = SeedPersonalItem();
+        var share = _shares.Seed(item.Id, Guid.NewGuid(), _ownerId, SharedAt);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, _ownerId), default);
+
+        Assert.True(result.IsSuccess);
+        var call = Assert.Single(_shares.RevokeAllForDataItemCalls);
+        Assert.Equal((item.Id, _clock.UtcNow, 0), call);
+        Assert.Equal(DateTimeKind.Utc, call.RevokedAt.Kind);
+        Assert.Equal(_clock.UtcNow, share.RevokedAt);
+        Assert.Equal(1, _unitOfWork.SaveCount);
+    }
+
+    // AC1: a share already revoked keeps its earlier revocation time
+    [Fact]
+    public async Task DeleteDataItem_ShareAlreadyRevoked_KeepsItsEarlierRevocationTime()
+    {
+        var item = SeedPersonalItem();
+        var revoked = _shares.Seed(item.Id, Guid.NewGuid(), _ownerId, SharedAt);
+        revoked.Revoke(EarlierRevocation);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, _ownerId), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(EarlierRevocation, revoked.RevokedAt);
+    }
+
+    // AC1: the cascade also runs when an organization admin deletes a classified item of their organization
+    [Fact]
+    public async Task DeleteDataItem_ClassifiedOrgAdminOfItsOrganization_RevokesItsShares()
+    {
+        var (item, organizationId) = SeedClassifiedItem();
+        var orgAdminId = Guid.NewGuid();
+        _memberships.Seed(Membership.AppointOrgAdmin(orgAdminId, organizationId));
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, orgAdminId), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal((item.Id, _clock.UtcNow, 0), Assert.Single(_shares.RevokeAllForDataItemCalls));
+    }
+
+    // AC3: only the deleted item's shares are revoked
+    [Fact]
+    public async Task DeleteDataItem_OtherItemsShares_AreNotTouched()
+    {
+        var item = SeedPersonalItem();
+        var otherItemShare = _shares.Seed(Guid.NewGuid(), Guid.NewGuid(), _ownerId, SharedAt);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, _ownerId), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(item.Id, Assert.Single(_shares.RevokeAllForDataItemCalls).DataItemId);
+        Assert.Null(otherItemShare.RevokedAt);
+    }
+
+    // AC2: a delete that fails revokes nothing
+    [Fact]
+    public async Task DeleteDataItem_MissingItem_RevokesNoShares()
+    {
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(Guid.NewGuid(), _ownerId), default);
+
+        Assert.Equal(DataItemErrors.NotFound, result.Error);
+        Assert.Empty(_shares.RevokeAllForDataItemCalls);
+    }
+
+    [Fact]
+    public async Task DeleteDataItem_OtherUser_RevokesNoShares()
+    {
+        var item = SeedPersonalItem();
+        var share = _shares.Seed(item.Id, Guid.NewGuid(), _ownerId, SharedAt);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, Guid.NewGuid()), default);
+
+        Assert.Equal(DataItemErrors.NotFound, result.Error);
+        Assert.Empty(_shares.RevokeAllForDataItemCalls);
+        Assert.Null(share.RevokedAt);
+    }
+
+    [Fact]
+    public async Task DeleteDataItem_ClassifiedOwnerWithoutMembership_RevokesNoShares()
+    {
+        var (item, _) = SeedClassifiedItem();
+        var share = _shares.Seed(item.Id, Guid.NewGuid(), _ownerId, SharedAt);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, _ownerId), default);
+
+        Assert.Equal(DataItemErrors.NotFound, result.Error);
+        Assert.Empty(_shares.RevokeAllForDataItemCalls);
+        Assert.Null(share.RevokedAt);
+    }
+
+    [Fact]
+    public async Task DeleteDataItem_AlreadyDeleted_RevokesNoShares()
+    {
+        var item = SeedPersonalItem();
+        item.MarkDeleted(_ownerId, DeletionRights.WithoutOrganization);
+        var share = _shares.Seed(item.Id, Guid.NewGuid(), _ownerId, SharedAt);
+
+        var result = await CreateDeleteHandler().Handle(new DeleteDataItemCommand(item.Id, _ownerId), default);
+
+        Assert.Equal(DataItemErrors.NotFound, result.Error);
+        Assert.Empty(_shares.RevokeAllForDataItemCalls);
+        Assert.Null(share.RevokedAt);
         Assert.Equal(0, _unitOfWork.SaveCount);
     }
 
@@ -420,6 +546,13 @@ public class DataItemCommandHandlerTests
         return (item, organizationId);
     }
 
+    private DataItem SeedPersonalItem()
+    {
+        var item = DataItem.CreatePersonal(FileName, FileBytes.Length, Convert.ToBase64String(FileBytes), _ownerId);
+        _dataItems.Stored[item.Id] = item;
+        return item;
+    }
+
     // A classified item whose policy no longer exists (deleting a policy ignores its data items)
     private DataItem SeedClassifiedItemWithoutPolicy()
     {
@@ -454,7 +587,7 @@ public class DataItemCommandHandlerTests
 
     private AddDataItemHandler CreateAddHandler() => new(_users, _clearances, _dataItems, _policies, _unitOfWork, _auditScope);
 
-    private DeleteDataItemHandler CreateDeleteHandler() => new(_dataItems, _policies, _memberships, _unitOfWork, _auditScope);
+    private DeleteDataItemHandler CreateDeleteHandler() => new(_dataItems, _policies, _memberships, _shares, _unitOfWork, _auditScope, _clock);
 
     private static FormFile CreateFile() =>
         new(new MemoryStream(FileBytes), 0, FileBytes.Length, FormFieldName, FileName);

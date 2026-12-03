@@ -2,6 +2,7 @@ using DataTrustHub.Domain.Abstractions;
 using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 using DataTrustHub.Features._Shared.Auditing;
 using DataTrustHub.Features._Shared.Messaging;
@@ -19,6 +20,7 @@ public class DeleteAccountHandler(
     IClearanceRepository clearances,
     IDataItemRepository dataItems,
     IMembershipRepository memberships,
+    IShareRepository shares,
     IUnitOfWork unitOfWork)
     : ICommandHandler<DeleteAccountCommand, Result<Guid>>
 {
@@ -26,10 +28,12 @@ public class DeleteAccountHandler(
     private readonly IClearanceRepository _clearances = clearances;
     private readonly IDataItemRepository _dataItems = dataItems;
     private readonly IMembershipRepository _memberships = memberships;
+    private readonly IShareRepository _shares = shares;
     private readonly IUnitOfWork _unitOfWork = unitOfWork;
 
-    // Removes the user, their clearances and their memberships, and soft-deletes their personal data, in one
-    // save (U5'). Their classified data stays with its organizations, whose organization admins can delete it.
+    // Removes the user, their clearances, their memberships and every share they received or gave, and
+    // soft-deletes their personal data, in one save (U5', ADR-0015). Their classified data stays with its
+    // organizations, whose organization admins can delete it.
     // Removing every clearance also covers C7 for each ended membership. M2 does not block it: an
     // organization that loses its last organization admin this way gets one again from the platform admin
     public async Task<Result<Guid>> Handle(
@@ -45,6 +49,7 @@ public class DeleteAccountHandler(
         await RemoveClearances(user.Id, cancellationToken);
         await SoftDeletePersonalData(user.Id, cancellationToken);
         await RemoveMemberships(user.Id, cancellationToken);
+        await _shares.RemoveAllForUserAsync(user.Id, cancellationToken);
         await _users.RemoveAsync(user, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success(command.AccountId);

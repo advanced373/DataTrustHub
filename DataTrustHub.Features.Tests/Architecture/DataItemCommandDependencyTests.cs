@@ -3,6 +3,7 @@ using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Policies;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 using DataTrustHub.Features._Shared.Auditing;
 using DataTrustHub.Features.DataManagement.AddDataItem;
@@ -32,14 +33,15 @@ public class DataItemCommandDependencyTests
     }
 
     // D5' (#95 step 4b): the use case also reads the item's policy and the requester's membership there;
-    // #24 step 1: it records the item's organization in the audit scope (ADR-0016)
+    // #24 step 1: it records the item's organization in the audit scope (ADR-0016);
+    // #3 step 2: it revokes the item's shares through IShareRepository at the TimeProvider's now (ADR-0015)
     [Fact]
-    public void DeleteDataItemHandler_DependsOnlyOnRepositoriesUnitOfWorkAndAuditScope()
+    public void DeleteDataItemHandler_DependsOnlyOnRepositoriesUnitOfWorkAuditScopeAndTimeProvider()
     {
         Type[] expected =
         [
-            typeof(IDataItemRepository), typeof(IPolicyRepository), typeof(IMembershipRepository), typeof(IUnitOfWork),
-            typeof(AuditScope)
+            typeof(IDataItemRepository), typeof(IPolicyRepository), typeof(IMembershipRepository), typeof(IShareRepository),
+            typeof(IUnitOfWork), typeof(AuditScope), typeof(TimeProvider)
         ];
 
         Assert.Equal(expected.ToHashSet(), ConstructorDependencies(typeof(DeleteDataItemHandler)));

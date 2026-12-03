@@ -80,6 +80,9 @@ else
                         <td><span class="badge text-bg-warning">@clearance.LevelName</span> <span class="small text-muted">(@clearance.LevelPriority)</span></td>
                         <td class="small text-muted">@clearance.Name</td>
                         <td class="text-end text-nowrap">
+                            <a class="btn btn-sm btn-outline-secondary" asp-action="@nameof(OrganizationClearancesController.Edit)" asp-route-organizationId="@Model.OrganizationId" asp-route-clearanceId="@clearance.Id">
+                                <i class="bi bi-pencil"></i> Edit
+                            </a>
                             <form asp-action="@nameof(OrganizationClearancesController.Revoke)" asp-route-organizationId="@Model.OrganizationId" asp-route-clearanceId="@clearance.Id"
                                   method="post" class="d-inline" onsubmit="return confirm(this.dataset.confirm);"
                                   data-confirm="@($"Revoke the {clearance.LevelName} clearance of {clearance.MemberEmail} on {clearance.PolicyName}?")">

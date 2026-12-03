@@ -42,6 +42,9 @@ else
                     <tr>
                         <td>@policy.Name</td>
                         <td class="text-end text-nowrap">
+                            <a class="btn btn-sm btn-outline-secondary" asp-action="@nameof(OrganizationPoliciesController.Edit)" asp-route-organizationId="@Model.OrganizationId" asp-route-policyId="@policy.Id">
+                                <i class="bi bi-pencil"></i> Edit
+                            </a>
                             <form asp-action="@nameof(OrganizationPoliciesController.Delete)" asp-route-organizationId="@Model.OrganizationId" asp-route-policyId="@policy.Id"
                                   method="post" class="d-inline" onsubmit="return confirm(this.dataset.confirm);"
                                   data-confirm="@($"Delete the policy \"{policy.Name}\"?")">

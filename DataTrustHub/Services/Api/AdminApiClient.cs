@@ -25,6 +25,9 @@ public interface IAdminApiClient
 
     Task<ApiResult<OrganizationResponse>> GetOrganizationAsync(Guid organizationId, CancellationToken cancellationToken);
 
+    // The organization keeps its id, memberships and policies; the name stays unique (O1)
+    Task<ApiResult<bool>> RenameOrganizationAsync(Guid organizationId, string name, CancellationToken cancellationToken);
+
     Task<ApiResult<bool>> DeleteOrganizationAsync(Guid organizationId, CancellationToken cancellationToken);
 
     // The platform admin appoints an organization's first organization admin
@@ -55,6 +58,12 @@ public interface IAdminApiClient
 
     Task<ApiResult<Guid>> CreatePolicyAsync(Guid organizationId, string name, CancellationToken cancellationToken);
 
+    Task<ApiResult<PolicyResponse>> GetPolicyAsync(Guid organizationId, Guid policyId, CancellationToken cancellationToken);
+
+    // The name stays unique within the organization (P2)
+    Task<ApiResult<bool>> RenamePolicyAsync(
+        Guid organizationId, Guid policyId, string name, CancellationToken cancellationToken);
+
     Task<ApiResult<bool>> DeletePolicyAsync(Guid organizationId, Guid policyId, CancellationToken cancellationToken);
 
     // userId and policyId optionally narrow the list; only ids go in the query string (ADR-0019)
@@ -62,6 +71,13 @@ public interface IAdminApiClient
         Guid organizationId, Guid? userId, Guid? policyId, CancellationToken cancellationToken);
 
     Task<ApiResult<Guid>> GrantClearanceAsync(Guid organizationId, ClearanceGrant grant, CancellationToken cancellationToken);
+
+    Task<ApiResult<ClearanceResponse>> GetClearanceAsync(
+        Guid organizationId, Guid clearanceId, CancellationToken cancellationToken);
+
+    // Changes the clearance's name and classification level; never one's own clearance (C8)
+    Task<ApiResult<bool>> UpdateClearanceAsync(
+        Guid organizationId, Guid clearanceId, ClearanceChange change, CancellationToken cancellationToken);
 
     Task<ApiResult<bool>> RevokeClearanceAsync(Guid organizationId, Guid clearanceId, CancellationToken cancellationToken);
 
@@ -123,6 +139,13 @@ internal sealed class AdminApiClient(HttpClient httpClient) : IAdminApiClient
 
     public Task<ApiResult<OrganizationResponse>> GetOrganizationAsync(Guid organizationId, CancellationToken cancellationToken) =>
         GetAsync<OrganizationResponse>(string.Format(ApiRoutes.AdminOrganizationById, organizationId), cancellationToken);
+
+    public Task<ApiResult<bool>> RenameOrganizationAsync(
+        Guid organizationId, string name, CancellationToken cancellationToken) =>
+        PutAsync(
+            string.Format(ApiRoutes.AdminOrganizationById, organizationId),
+            new RenameOrganizationRequest(name),
+            cancellationToken);
 
     public Task<ApiResult<bool>> DeleteOrganizationAsync(Guid organizationId, CancellationToken cancellationToken) =>
         DeleteAsync(string.Format(ApiRoutes.AdminOrganizationById, organizationId), cancellationToken);
@@ -198,6 +221,17 @@ internal sealed class AdminApiClient(HttpClient httpClient) : IAdminApiClient
         return result.Map(response => response.PolicyId);
     }
 
+    public Task<ApiResult<PolicyResponse>> GetPolicyAsync(
+        Guid organizationId, Guid policyId, CancellationToken cancellationToken) =>
+        GetAsync<PolicyResponse>(string.Format(ApiRoutes.OrganizationPolicy, organizationId, policyId), cancellationToken);
+
+    public Task<ApiResult<bool>> RenamePolicyAsync(
+        Guid organizationId, Guid policyId, string name, CancellationToken cancellationToken) =>
+        PutAsync(
+            string.Format(ApiRoutes.OrganizationPolicy, organizationId, policyId),
+            new RenamePolicyRequest(name),
+            cancellationToken);
+
     public Task<ApiResult<bool>> DeletePolicyAsync(Guid organizationId, Guid policyId, CancellationToken cancellationToken) =>
         DeleteAsync(string.Format(ApiRoutes.OrganizationPolicy, organizationId, policyId), cancellationToken);
 
@@ -226,6 +260,17 @@ internal sealed class AdminApiClient(HttpClient httpClient) : IAdminApiClient
 
         return result.Map(response => response.ClearanceId);
     }
+
+    public Task<ApiResult<ClearanceResponse>> GetClearanceAsync(
+        Guid organizationId, Guid clearanceId, CancellationToken cancellationToken) =>
+        GetAsync<ClearanceResponse>(string.Format(ApiRoutes.OrganizationClearance, organizationId, clearanceId), cancellationToken);
+
+    public Task<ApiResult<bool>> UpdateClearanceAsync(
+        Guid organizationId, Guid clearanceId, ClearanceChange change, CancellationToken cancellationToken) =>
+        PutAsync(
+            string.Format(ApiRoutes.OrganizationClearance, organizationId, clearanceId),
+            new UpdateClearanceRequest(change.Name, change.LevelName, change.LevelPriority),
+            cancellationToken);
 
     public Task<ApiResult<bool>> RevokeClearanceAsync(Guid organizationId, Guid clearanceId, CancellationToken cancellationToken) =>
         DeleteAsync(string.Format(ApiRoutes.OrganizationClearance, organizationId, clearanceId), cancellationToken);
@@ -262,7 +307,7 @@ internal sealed class AdminApiClient(HttpClient httpClient) : IAdminApiClient
             token => httpClient.PostAsJsonAsync(route, request, token),
             cancellationToken);
 
-    // For endpoints that answer 204 No Content, such as a role change
+    // For endpoints that answer 204 No Content, such as a role change or a rename
     private Task<ApiResult<bool>> PutAsync<TRequest>(
         string route, TRequest request, CancellationToken cancellationToken) =>
         ApiRequest.SendWithoutContentAsync(

@@ -46,6 +46,20 @@ public sealed class CreatePolicyViewModel
     public string OrganizationName { get; set; } = string.Empty;
 }
 
+// An organization admin renames a policy; the form opens with the current name
+public sealed class EditPolicyViewModel
+{
+    [Required, StringLength(Constants.MaxNameLength)]
+    public string Name { get; set; } = string.Empty;
+
+    // Filled by the controller from the route and the user's organizations, not posted back
+    public Guid OrganizationId { get; set; }
+
+    public Guid PolicyId { get; set; }
+
+    public string OrganizationName { get; set; } = string.Empty;
+}
+
 // A clearance in the list, with the grantee's email and the policy's name instead of their ids
 public sealed record ClearanceRow(
     Guid Id, string MemberEmail, string PolicyName, string Name, string LevelName, int LevelPriority);
@@ -84,4 +98,26 @@ public sealed class GrantClearanceViewModel
     public IReadOnlyList<MemberResponse> Grantees { get; set; } = [];
 
     public IReadOnlyList<PolicyResponse> Policies { get; set; } = [];
+}
+
+// An organization admin changes a clearance's name and classification level; its user and policy are shown
+// read-only, because they never change (ADR-0029)
+public sealed class EditClearanceViewModel
+{
+    [Required, StringLength(Constants.MaxNameLength), Display(Name = "Clearance name")]
+    public string Name { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = Messages.LevelRequired), Display(Name = "Classification level")]
+    public int? LevelPriority { get; set; }
+
+    // Filled by the controller from the route and the API, not posted back
+    public Guid OrganizationId { get; set; }
+
+    public Guid ClearanceId { get; set; }
+
+    public string OrganizationName { get; set; } = string.Empty;
+
+    public string MemberEmail { get; set; } = string.Empty;
+
+    public string PolicyName { get; set; } = string.Empty;
 }

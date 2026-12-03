@@ -6,6 +6,8 @@ internal sealed record CredentialsRequest(string Email, string Password);
 
 internal sealed record CreateOrganizationRequest(string Name);
 
+internal sealed record RenameOrganizationRequest(string Name);
+
 internal sealed record FindUserByEmailRequest(string Email);
 
 // Role is Member or Guest
@@ -18,8 +20,13 @@ internal sealed record AppointOrganizationAdminRequest(Guid UserId);
 
 internal sealed record CreatePolicyRequest(string Name);
 
+internal sealed record RenamePolicyRequest(string Name);
+
 internal sealed record CreateClearanceRequest(
     Guid UserId, Guid PolicyId, string Name, string ClassificationLevelName, int ClassificationLevelPriority);
+
+// The user and policy of a clearance never change; only its name and classification level do (ADR-0029)
+internal sealed record UpdateClearanceRequest(string Name, string ClassificationLevelName, int ClassificationLevelPriority);
 
 internal sealed record LoginResponse(string Token);
 
@@ -87,6 +94,9 @@ public sealed record ClearanceResponse(
 
 // What the organization admin fills in to grant a clearance
 public sealed record ClearanceGrant(Guid UserId, Guid PolicyId, string Name, string LevelName, int LevelPriority);
+
+// What the organization admin fills in to change a clearance
+public sealed record ClearanceChange(string Name, string LevelName, int LevelPriority);
 
 // One audit record of the audit trail. OccurredAt is in UTC; ActorEmail is null for an anonymous action
 // (ActorUserId null too) or an account that no longer exists

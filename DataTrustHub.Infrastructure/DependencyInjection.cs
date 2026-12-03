@@ -26,6 +26,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace DataTrustHub.Infrastructure
 {
@@ -71,9 +72,11 @@ namespace DataTrustHub.Infrastructure
             services.AddScoped<IUnitOfWork>(provider => provider.GetRequiredService<DContext>());
         }
 
-        // The read-side ports of the query handlers (ADR-0012 step 4), scoped like the DContext they read
+        // The read-side ports of the query handlers (ADR-0012 step 4), scoped like the DContext they read. The data
+        // item read side needs the clock for the read rule's now (D3''); the system clock unless one is registered
         private static void AddReadSide(IServiceCollection services)
         {
+            services.TryAddSingleton(TimeProvider.System);
             services.AddScoped<IDataItemQueries, DataItemQueries>();
             services.AddScoped<IClassificationOptionQueries, ClassificationOptionQueries>();
             services.AddScoped<IOrganizationQueries, OrganizationQueries>();

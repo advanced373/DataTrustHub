@@ -53,8 +53,8 @@ It is about the data itself, and applying the read rule to it.
 ### In progress: sharing
 
 Sharing (#3, ADR-0015) is part of Data Management: a `Share` gives one recipient read access to one data
-item. The aggregate and its table exist; the use cases (share, revoke, *Shared with me*) and the read rule
-that counts active shares (D3″) come next.
+item. The aggregate, its table and the read rule that counts active shares (D3″) exist; the use cases
+(share, revoke, *Shared with me*) come next.
 
 ### Cross-cutting: the audit trail
 

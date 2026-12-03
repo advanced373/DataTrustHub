@@ -2,6 +2,7 @@ using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Organizations;
 using DataTrustHub.Domain.Policies;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 using DataTrustHub.Infrastructure.Persistance;
 using DataTrustHub.Infrastructure.Persistance.Model;
@@ -14,7 +15,9 @@ namespace DataTrustHub.Features.Tests.DataManagement.Helpers;
 // One shared scenario for the read rule (#99), held twice: as domain entities built through the
 // factory methods, and as persisted rows with the same ids in an in-memory SQLite database. SQLite
 // is relational, so the SQL form of the read rule goes through real SQL translation and NULL semantics.
-public sealed class ReadRuleScenario : IAsyncLifetime
+// SqlServerReadRuleScenario holds the same scenario in a SQL Server LocalDB database built by the migrations.
+// Shares (#3, D3'') are held at the fixed moment Now, so active, revoked and expired ones never change state.
+public class ReadRuleScenario : IAsyncLifetime
 {
     // Users, keyed by the clearances they hold
     public const string Owner = "owner";                                // Top Secret on Apollo, Secret on HR
@@ -27,6 +30,7 @@ public sealed class ReadRuleScenario : IAsyncLifetime
     public const string RevokedOwner = "revoked-owner";                 // Secret on Apollo at upload, then revoked: none
     public const string DemotedOwner = "demoted-owner";                 // Secret on Apollo at upload, then Internal on Apollo
     public const string OtherPolicyOwner = "other-policy-owner";        // Secret on Apollo at upload, then Secret on HR only
+    public const string ShareRecipient = "share-recipient";             // no clearance; the recipient of most shares
 
     // Data items, owned by Owner unless the name says otherwise
     public const string OwnerPersonal = "owner-personal";
@@ -45,6 +49,20 @@ public sealed class ReadRuleScenario : IAsyncLifetime
     public const string RevokedOwnerApolloConfidential = "revoked-owner-apollo-confidential";
     public const string DemotedOwnerApolloConfidential = "demoted-owner-apollo-confidential";
     public const string OtherPolicyOwnerApolloConfidential = "other-policy-owner-apollo-confidential";
+    // Owner's items shared with ShareRecipient (unless the name says otherwise); the name gives the share's state
+    public const string SharedWithoutExpiry = "shared-without-expiry";
+    public const string SharedUntilLater = "shared-until-later";
+    public const string SharedRevoked = "shared-revoked";
+    public const string SharedExpired = "shared-expired";
+    public const string SharedExpiringNow = "shared-expiring-exactly-now";
+    public const string SharedRevokedThenAgain = "shared-revoked-then-shared-again";
+    public const string SharedWithInternalReader = "shared-with-internal-reader";
+    public const string SharedDeleted = "shared-deleted";
+    // Apollo Secret, actively shared with ShareRecipient, InternalReader and ApolloSecretReader
+    public const string SharedApolloSecret = "shared-apollo-secret";
+
+    // The read rule's now for every share of the scenario (UTC)
+    public static readonly DateTime Now = new(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
 
     private const string ConnectionString = "DataSource=:memory:";
     private const string OrganizationName = "Read rule organization";
@@ -56,6 +74,10 @@ public sealed class ReadRuleScenario : IAsyncLifetime
     private const string Content = "eA==";
     private const long Size = 1;
 
+    private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
+    private static readonly DateTime SharedAt = Now - OneDay * 2;
+    private static readonly DateTime RevokedAt = Now - OneDay;
+
     private static readonly ClassificationLevel Public = ClassificationLevel.FindStandard(0)!;
     private static readonly ClassificationLevel Internal = ClassificationLevel.FindStandard(1)!;
     private static readonly ClassificationLevel Confidential = ClassificationLevel.FindStandard(2)!;
@@ -66,6 +88,7 @@ public sealed class ReadRuleScenario : IAsyncLifetime
     private readonly Dictionary<string, User> users = [];
     private readonly Dictionary<string, DataItem> dataItems = [];
     private readonly List<Clearance> clearances = [];
+    private readonly List<Share> shares = [];
     private readonly Organization organization = Organization.Create(OrganizationName);
     private readonly Policy apollo;
     private readonly Policy hr;
@@ -83,33 +106,46 @@ public sealed class ReadRuleScenario : IAsyncLifetime
     // Every clearance of every user; the read rule must ignore the ones held by someone else
     public IReadOnlyList<Clearance> AllClearances => clearances;
 
+    // Every share of every user; the read rule must ignore the ones of another item or another recipient
+    public IReadOnlyList<Share> AllShares => shares;
+
     public IReadOnlyList<Clearance> ClearancesOf(string userKey) =>
         clearances.Where(clearance => clearance.UserId == users[userKey].Id).ToList();
 
     // A fresh context on the shared open connection, so reads never see tracked seed rows
-    public DContext CreateContext() =>
+    public virtual DContext CreateContext() =>
         new(new DbContextOptionsBuilder<DContext>().UseSqlite(connection).Options);
 
     public async Task InitializeAsync()
     {
-        await connection.OpenAsync();
+        if (!await OpenAsync()) return;
         BuildUsers();
         BuildClearances();
         BuildDataItems();
         ChangeClearancesAfterUpload();
+        BuildShares();
 
         await using var db = CreateContext();
-        await db.Database.EnsureCreatedAsync();
+        await CreateSchemaAsync(db);
         Persist(db);
         await db.SaveChangesAsync();
     }
 
-    public async Task DisposeAsync() => await connection.DisposeAsync();
+    public virtual async Task DisposeAsync() => await connection.DisposeAsync();
+
+    // False where the database is not available; the scenario then stays empty and its tests are skipped
+    protected virtual async Task<bool> OpenAsync()
+    {
+        await connection.OpenAsync();
+        return true;
+    }
+
+    protected virtual Task CreateSchemaAsync(DContext db) => db.Database.EnsureCreatedAsync();
 
     private void BuildUsers()
     {
         foreach (var key in new[] { Owner, ApolloSecretReader, InternalReader, HrTopSecretReader, UnclearedUser,
-                     RevokedOwner, DemotedOwner, OtherPolicyOwner })
+                     RevokedOwner, DemotedOwner, OtherPolicyOwner, ShareRecipient })
             users[key] = User.Register(key + EmailDomain, HashedPassword);
 
         users[Admin] = User.CreateAdmin(Admin + EmailDomain, HashedPassword);
@@ -146,6 +182,43 @@ public sealed class ReadRuleScenario : IAsyncLifetime
         AddClassified(RevokedOwnerApolloConfidential, RevokedOwner, apollo, Confidential);
         AddClassified(DemotedOwnerApolloConfidential, DemotedOwner, apollo, Confidential);
         AddClassified(OtherPolicyOwnerApolloConfidential, OtherPolicyOwner, apollo, Confidential);
+        foreach (var key in new[] { SharedWithoutExpiry, SharedUntilLater, SharedRevoked, SharedExpired,
+                     SharedExpiringNow, SharedRevokedThenAgain, SharedWithInternalReader })
+            AddPersonal(key, Owner);
+        AddPersonal(SharedDeleted, Owner, deleted: true);
+        AddClassified(SharedApolloSecret, Owner, apollo, Secret);
+    }
+
+    // Shares as the owner gave them; a revoked share is revoked before now, an expired one expired before now
+    private void BuildShares()
+    {
+        AddShare(SharedWithoutExpiry, ShareRecipient, expiresAt: null);
+        AddShare(SharedUntilLater, ShareRecipient, Now + OneDay);
+        RevokeShare(AddShare(SharedRevoked, ShareRecipient, Now + OneDay));
+        AddShare(SharedExpired, ShareRecipient, Now - OneDay);
+        AddShare(SharedExpiringNow, ShareRecipient, Now);
+        RevokeShare(AddShare(SharedRevokedThenAgain, ShareRecipient, expiresAt: null));
+        AddShare(SharedRevokedThenAgain, ShareRecipient, expiresAt: null);
+        AddShare(SharedWithInternalReader, InternalReader, expiresAt: null);
+        AddShare(SharedDeleted, ShareRecipient, expiresAt: null);
+        AddShare(SharedApolloSecret, ShareRecipient, expiresAt: null);
+        AddShare(SharedApolloSecret, InternalReader, expiresAt: null);
+        AddShare(SharedApolloSecret, ApolloSecretReader, expiresAt: null);
+    }
+
+    private Share AddShare(string itemKey, string recipientKey, DateTime? expiresAt)
+    {
+        var item = dataItems[itemKey];
+        var created = Share.Create(item.Id, users[recipientKey].Id, item.OwnerUserId, SharedAt, expiresAt);
+        if (created.IsFailure) throw new InvalidOperationException($"Scenario share of '{itemKey}' could not be created");
+
+        shares.Add(created.Value);
+        return created.Value;
+    }
+
+    private static void RevokeShare(Share share)
+    {
+        if (share.Revoke(RevokedAt).IsFailure) throw new InvalidOperationException("Scenario share could not be revoked");
     }
 
     // Upload needs a clearance (D2), so these owners lose or change it only after their items exist.
@@ -207,6 +280,16 @@ public sealed class ReadRuleScenario : IAsyncLifetime
             ClassificationLevel = levelRows[clearance.Level.Priority]
         }));
         db.DataItems.AddRange(dataItems.Values.Select(ToRow));
+        db.Shares.AddRange(shares.Select(share => new DbShare
+        {
+            Id = share.Id,
+            DataItemId = share.DataItemId,
+            RecipientUserId = share.RecipientUserId,
+            SharedByUserId = share.SharedByUserId,
+            SharedAt = share.SharedAt,
+            ExpiresAt = share.ExpiresAt,
+            RevokedAt = share.RevokedAt
+        }));
     }
 
     private static DbDataItem ToRow(DataItem item) => new()

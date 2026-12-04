@@ -4,8 +4,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace DataTrustHub.Infrastructure.Persistance.Configurations
 {
-    // A share belongs to an existing data item. Data items are only soft-deleted, which will revoke their
-    // shares (planned, #3); the cascade covers a row removed by hand, since a share without its item means
+    // A share belongs to an existing data item. Data items are only soft-deleted, which revokes their shares
+    // (DeleteDataItem); the cascade covers a row removed by hand, since a share without its item means
     // nothing. No navigation: aggregates reference each other by id. DContext picks this class up through
     // ApplyConfigurationsFromAssembly
     public class DbShareConfiguration : IEntityTypeConfiguration<DbShare>

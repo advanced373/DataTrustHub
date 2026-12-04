@@ -13,6 +13,7 @@ using DataTrustHub.Domain.ReadModels.Memberships;
 using DataTrustHub.Domain.ReadModels.Organizations;
 using DataTrustHub.Domain.ReadModels.Policies;
 using DataTrustHub.Domain.ReadModels.Registrations;
+using DataTrustHub.Domain.ReadModels.Shares;
 using DataTrustHub.Domain.ReadModels.Users;
 using DataTrustHub.Domain.Registrations;
 using DataTrustHub.Domain.Shares;
@@ -73,7 +74,8 @@ namespace DataTrustHub.Infrastructure
         }
 
         // The read-side ports of the query handlers (ADR-0012 step 4), scoped like the DContext they read. The data
-        // item read side needs the clock for the read rule's now (D3''); the system clock unless one is registered
+        // item and share read sides need the clock for the read rule's now (D3'') and for active shares (S5); the
+        // system clock unless one is registered
         private static void AddReadSide(IServiceCollection services)
         {
             services.TryAddSingleton(TimeProvider.System);
@@ -86,6 +88,7 @@ namespace DataTrustHub.Infrastructure
             services.AddScoped<IUserQueries, UserQueries>();
             services.AddScoped<IRegistrationRequestQueries, RegistrationRequestQueries>();
             services.AddScoped<IAuditRecordQueries, AuditRecordQueries>();
+            services.AddScoped<IShareQueries, ShareQueries>();
         }
 
         // Scoped like the context options it builds its own short-lived context from; it never shares the

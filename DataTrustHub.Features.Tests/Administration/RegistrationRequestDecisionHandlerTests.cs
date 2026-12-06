@@ -12,7 +12,8 @@ using Xunit;
 namespace DataTrustHub.Features.Tests.Administration;
 
 // #172 API 2 AC3, AC4 and AC5 on the approve and reject handlers, with fakes and a frozen clock: approve stages
-// the user and the removal of the request and saves once; a refusal stages nothing and commits nothing
+// the user and the removal of the request and saves once; a refusal stages nothing and commits nothing.
+// #180 AC2 and AC5a: the applicant is notified only after the single save, without the request's token
 public class RegistrationRequestDecisionHandlerTests
 {
     private const string Email = "Decision.Requester@Example.com";
@@ -26,6 +27,10 @@ public class RegistrationRequestDecisionHandlerTests
     private readonly FakeRegistrationRequestRepository _registrationRequests = new();
     private readonly CountingUnitOfWork _unitOfWork = new();
     private readonly TestClock _clock = new();
+    private readonly FakeRegistrationNotifier _notifier;
+
+    public RegistrationRequestDecisionHandlerTests() =>
+        _notifier = new FakeRegistrationNotifier(() => _unitOfWork.SaveChangesCalls);
 
     // --- AC3: approve a pending request ---
 
@@ -68,6 +73,31 @@ public class RegistrationRequestDecisionHandlerTests
         var request = _registrationRequests.Seed(Email, _clock.UtcNow - Lifetime);
 
         Assert.True((await ApproveAsync(request.Id)).IsSuccess);
+    }
+
+    // #180 AC2: the approval email goes to the request's email, once, after the save
+    [Fact]
+    public async Task Approve_PendingRequest_NotifiesTheApplicantOnceAfterTheSave()
+    {
+        var request = _registrationRequests.Seed(Email, _clock.UtcNow);
+
+        await ApproveAsync(request.Id);
+
+        var notification = Assert.Single(_notifier.Notifications);
+        Assert.Equal((FakeRegistrationNotifier.Decision.Approved, request.Email, 1),
+            (notification.Decision, notification.Email, notification.CommitsBefore));
+    }
+
+    // #180 AC5a: the saved approval is emailed even if the client disconnects
+    [Fact]
+    public async Task Approve_PendingRequest_NotifiesWithoutTheRequestsToken()
+    {
+        var request = _registrationRequests.Seed(Email, _clock.UtcNow);
+        using var requestAborted = new CancellationTokenSource();
+
+        await ApproveAsync(request.Id, cancellationToken: requestAborted.Token);
+
+        Assert.False(Assert.Single(_notifier.Notifications).Token.CanBeCanceled);
     }
 
     // --- AC4: approve refused ---
@@ -115,6 +145,7 @@ public class RegistrationRequestDecisionHandlerTests
         Assert.True(result.IsFailure);
         Assert.Equal((ErrorType.Conflict, AuthErrorCodes.EmailAlreadyInUse), (result.Error.Type, result.Error.Code));
         Assert.Equal(1, unitOfWork.SaveChangesCalls);
+        Assert.Empty(_notifier.Notifications);
     }
 
     // Only a unique-index violation is the conflict; any other save failure is not turned into it (#121)
@@ -126,6 +157,7 @@ public class RegistrationRequestDecisionHandlerTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => ApproveAsync(request.Id, new FailingUnitOfWork()));
 
         Assert.Equal(FailingUnitOfWork.FailureMessage, exception.Message);
+        Assert.Empty(_notifier.Notifications);
     }
 
     // --- AC5: reject ---
@@ -140,6 +172,31 @@ public class RegistrationRequestDecisionHandlerTests
         Assert.True(result.IsSuccess);
         Assert.Same(request, Assert.Single(_registrationRequests.Removed));
         Assert.Equal(1, _unitOfWork.SaveChangesCalls);
+    }
+
+    // #180 AC2: the rejection email goes to the request's email, once, after the save
+    [Fact]
+    public async Task Reject_PendingRequest_NotifiesTheApplicantOnceAfterTheSave()
+    {
+        var request = _registrationRequests.Seed(Email, _clock.UtcNow);
+
+        await RejectAsync(request.Id);
+
+        var notification = Assert.Single(_notifier.Notifications);
+        Assert.Equal((FakeRegistrationNotifier.Decision.Rejected, request.Email, 1),
+            (notification.Decision, notification.Email, notification.CommitsBefore));
+    }
+
+    // #180 AC5a: the saved rejection is emailed even if the client disconnects
+    [Fact]
+    public async Task Reject_PendingRequest_NotifiesWithoutTheRequestsToken()
+    {
+        var request = _registrationRequests.Seed(Email, _clock.UtcNow);
+        using var requestAborted = new CancellationTokenSource();
+
+        await RejectAsync(request.Id, requestAborted.Token);
+
+        Assert.False(Assert.Single(_notifier.Notifications).Token.CanBeCanceled);
     }
 
     [Fact]
@@ -163,6 +220,19 @@ public class RegistrationRequestDecisionHandlerTests
         Assert.Same(request, Assert.Single(_registrationRequests.Removed));
     }
 
+    // #180 AC2: rejecting an expired request succeeds (ADR-0026), so the applicant gets the rejection email too
+    [Fact]
+    public async Task Reject_ExpiredRequest_NotifiesTheApplicantOnceAfterTheSave()
+    {
+        var request = _registrationRequests.Seed(Email, _clock.UtcNow - Lifetime - OneSecond);
+
+        await RejectAsync(request.Id);
+
+        var notification = Assert.Single(_notifier.Notifications);
+        Assert.Equal((FakeRegistrationNotifier.Decision.Rejected, request.Email, 1),
+            (notification.Decision, notification.Email, notification.CommitsBefore));
+    }
+
     [Fact]
     public async Task Reject_UnknownId_FailsWithNotFoundWithoutCommit()
     {
@@ -174,19 +244,21 @@ public class RegistrationRequestDecisionHandlerTests
             (result.Error.Type, result.Error.Code, result.Error.Description));
         Assert.Empty(_registrationRequests.Removed);
         Assert.Equal(0, _unitOfWork.SaveChangesCalls);
+        Assert.Empty(_notifier.Notifications);
     }
 
     // --- helpers ---
 
-    private Task<Result<Guid>> ApproveAsync(Guid requestId, IUnitOfWork? unitOfWork = null) =>
+    private Task<Result<Guid>> ApproveAsync(
+        Guid requestId, IUnitOfWork? unitOfWork = null, CancellationToken cancellationToken = default) =>
         new ApproveRegistrationRequestHandler(
             _registrationRequests, _users, unitOfWork ?? _unitOfWork,
-            Options.Create(new RegistrationOptions { PendingRequestLifetimeDays = LifetimeDays }), _clock)
-        .Handle(new ApproveRegistrationRequestCommand(requestId), default);
+            Options.Create(new RegistrationOptions { PendingRequestLifetimeDays = LifetimeDays }), _clock, _notifier)
+        .Handle(new ApproveRegistrationRequestCommand(requestId), cancellationToken);
 
-    private Task<Result<Guid>> RejectAsync(Guid requestId) =>
-        new RejectRegistrationRequestHandler(_registrationRequests, _unitOfWork)
-            .Handle(new RejectRegistrationRequestCommand(requestId), default);
+    private Task<Result<Guid>> RejectAsync(Guid requestId, CancellationToken cancellationToken = default) =>
+        new RejectRegistrationRequestHandler(_registrationRequests, _unitOfWork, _notifier)
+            .Handle(new RejectRegistrationRequestCommand(requestId), cancellationToken);
 
     private void AssertApproveRefused(Result<Guid> result, ErrorType type, string code, string message)
     {
@@ -195,5 +267,6 @@ public class RegistrationRequestDecisionHandlerTests
         Assert.Empty(_users.Added);
         Assert.Empty(_registrationRequests.Removed);
         Assert.Equal(0, _unitOfWork.SaveChangesCalls);
+        Assert.Empty(_notifier.Notifications);
     }
 }

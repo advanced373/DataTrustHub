@@ -18,6 +18,7 @@ using DataTrustHub.Domain.ReadModels.Users;
 using DataTrustHub.Domain.Registrations;
 using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
+using DataTrustHub.Infrastructure.Notifications;
 using DataTrustHub.Infrastructure.Persistance;
 using DataTrustHub.Infrastructure.Persistance.Auditing;
 using DataTrustHub.Infrastructure.Persistance.ReadModels;
@@ -28,6 +29,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace DataTrustHub.Infrastructure
 {
@@ -55,8 +57,25 @@ namespace DataTrustHub.Infrastructure
             AddRepositories(services);
             AddReadSide(services);
             AddAuditLog(services);
+            AddRegistrationNotifier(services, configuration);
 
             return services;
+        }
+
+        // Emails the applicant after approve or reject (ADR-0027). Without Email:Endpoint or Email:SenderAddress the
+        // notifier sends nothing and the startup log says so; a set Endpoint that is not an https address stops the
+        // host at startup. A singleton: the email client is thread-safe and reused
+        private static void AddRegistrationNotifier(IServiceCollection services, IConfiguration configuration)
+        {
+            services.AddOptions<EmailOptions>()
+                .Bind(configuration.GetSection(EmailOptions.SectionName))
+                .Validate(options => options.HasValidEndpoint(), EmailOptions.InvalidEndpointMessage)
+                .ValidateOnStart();
+            services.AddSingleton<IRegistrationNotifier>(provider =>
+                provider.GetRequiredService<IOptions<EmailOptions>>().Value.IsEnabled
+                    ? ActivatorUtilities.CreateInstance<AcsRegistrationNotifier>(provider)
+                    : new DisabledRegistrationNotifier());
+            services.AddHostedService<EmailNotificationsStartupLog>();
         }
 
         // Scoped like DContext, so the repositories of one request share it with the unit of work (ADR-0012)

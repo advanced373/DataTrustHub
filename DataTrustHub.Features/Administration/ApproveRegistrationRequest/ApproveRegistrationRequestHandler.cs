@@ -15,14 +15,15 @@ public record ApproveRegistrationRequestCommand(Guid RegistrationRequestId) : IT
     AuditTarget ITargetedCommand.Target => new(AuditTargetTypes.RegistrationRequest, RegistrationRequestId);
 }
 
-// Creates the user from a pending registration request and removes the request, in one save (R5, ADR-0026).
-// Logs nothing, so the email and the hash never reach a log
+// Creates the user from a pending registration request and removes the request, in one save (R5, ADR-0026),
+// then emails the applicant (ADR-0027). Logs nothing, so the email and the hash never reach a log
 public class ApproveRegistrationRequestHandler(
     IRegistrationRequestRepository registrationRequests,
     IUserRepository users,
     IUnitOfWork unitOfWork,
     IOptions<RegistrationOptions> options,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IRegistrationNotifier notifier)
     : ICommandHandler<ApproveRegistrationRequestCommand, Result<Guid>>
 {
     private readonly IRegistrationRequestRepository _registrationRequests = registrationRequests;
@@ -30,6 +31,7 @@ public class ApproveRegistrationRequestHandler(
     private readonly IUnitOfWork _unitOfWork = unitOfWork;
     private readonly RegistrationOptions _options = options.Value;
     private readonly TimeProvider _timeProvider = timeProvider;
+    private readonly IRegistrationNotifier _notifier = notifier;
 
     public async Task<Result<Guid>> Handle(
         ApproveRegistrationRequestCommand command,
@@ -48,7 +50,12 @@ public class ApproveRegistrationRequestHandler(
 
         _users.Add(approval.Value);
         await _registrationRequests.RemoveAsync(request, cancellationToken);
-        return await SaveUser(approval.Value, cancellationToken);
+        var saved = await SaveUser(approval.Value, cancellationToken);
+
+        // Only once the approval is saved; the notifier never throws, so the answer stays the same (ADR-0027).
+        // Not the request's token: the saved decision is emailed even if the client disconnects
+        if (saved.IsSuccess) await _notifier.NotifyApprovedAsync(request.Email, CancellationToken.None);
+        return saved;
     }
 
     // U1 under concurrency: an account for the same email was saved after EmailExistsAsync, and the unique

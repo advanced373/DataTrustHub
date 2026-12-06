@@ -36,7 +36,7 @@ Status values: `Proposed`, `Accepted`, `Superseded by ADR-NNNN`, `Deprecated`.
 | [0018](0018-staging-and-production-with-migrations-in-ci-cd.md) | Staging and production environments, and database migrations in CI/CD | Accepted | 2026-10-22, amended 2026-10-28 |
 | [0019](0019-no-personal-data-in-urls.md) | Personal data stays out of URLs | Accepted | 2026-10-24 |
 | [0020](0020-target-dotnet-10-lts.md) | Target .NET 10 (LTS) before the first release | Accepted | 2026-10-27 |
-| [0021](0021-production-only-scripted-azure-setup.md) | Production only, in Poland Central, set up by script instead of Bicep and Key Vault | Accepted | 2026-10-28, amended by ADR-0022 |
+| [0021](0021-production-only-scripted-azure-setup.md) | Production only, in Poland Central, set up by script instead of Bicep and Key Vault | Accepted | 2026-10-28, amended by ADR-0022 and on 2026-12-06 (#180, email resources) |
 | [0022](0022-seed-the-production-admin-once.md) | Seed the production admin once, then remove the seed settings | Accepted | 2026-10-29 |
 | [0023](0023-normalize-email-addresses.md) | Email addresses are trimmed and lower-cased as a whole | Accepted | 2026-10-29 |
 | [0024](0024-no-app-service-health-check-on-the-free-tier.md) | No App Service health check while the plan is on the Free tier | Accepted | 2026-11-02 |

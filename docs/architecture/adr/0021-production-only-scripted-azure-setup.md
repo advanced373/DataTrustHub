@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-28
 - **Related:** #101, #98, #102; amends [ADR-0017](0017-azure-deployment.md) and
-  [ADR-0018](0018-staging-and-production-with-migrations-in-ci-cd.md); amended by [ADR-0022](0022-seed-the-production-admin-once.md) (admin seeding)
+  [ADR-0018](0018-staging-and-production-with-migrations-in-ci-cd.md); amended by [ADR-0022](0022-seed-the-production-admin-once.md) (admin seeding) and by the amendment below (#180, email resources)
 
 ## Context
 
@@ -78,6 +78,26 @@ The owner decided on 2026-10-28:
    connections must retry on transient errors. CD wakes the database with retries before migrating,
    and retries its smoke check. Moving to paid tiers (for example B1, and SQL billing over the free
    limit) is due with the first real users.
+
+## Amendments (2026-12-06, #180)
+
+1. **The setup script creates the email resources.** §3 has the script set only what the portal did
+   not, and every resource is created by hand. For the registration emails of
+   [ADR-0027](0027-notification-emails-without-a-message-broker.md), `infra/setup.ps1` also creates,
+   when they are missing:
+   - the Email Communication Services resource and its Azure-managed domain;
+   - a Communication Services resource linked to that domain.
+
+   It also gives the API's managed identity the built-in role *Communication and Email Service Owner* on
+   that resource and sets `Email__Endpoint`, `Email__SenderAddress` and `Email__SignInUrl`. These
+   resources have no state worth hand-tuning, and creating them in the script keeps them reproducible.
+   The script stays idempotent, and `infra/README.md` stays the record.
+2. **Not in Poland Central.** §2 puts everything in Poland Central. Communication Services resources
+   are global, with a data location instead of a region, so they use the location `global` and the data
+   location `Europe`.
+3. **A wider prerequisite.** Assigning the role needs `Microsoft.Authorization/roleAssignments/write`,
+   so the owner runs the script as Owner, or as Contributor plus User Access Administrator, on the
+   resource group. CD still never touches the infrastructure (§5).
 
 ## Alternatives considered
 

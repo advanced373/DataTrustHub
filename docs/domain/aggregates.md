@@ -73,6 +73,13 @@ comes from code (`TimeProvider`), so a time that is not UTC throws.
 `Approve(now, lifetime)` returns the new `User` (R5), or `RegistrationRequest.NotFound` when the request has
 expired.
 
+**Registration notification:** after the single save of an approval or a rejection, the use case emails the
+applicant through the port `IRegistrationNotifier` (`NotifyApprovedAsync`, `NotifyRejectedAsync`), adapter
+`AcsRegistrationNotifier` (Azure Communication Services Email, the API's managed identity, ADR-0027). A refused
+or failed approve or reject sends nothing. Sending is best effort: a failed, throttled or timed-out send (10 s) is
+logged as a warning without the email address, never retried, and never changes the outcome or the answer.
+Without `Email:Endpoint` or `Email:SenderAddress` the notifier sends nothing and the startup log says so.
+
 The limits come from the `Registration` settings: `PendingRequestLifetimeDays` (default 14),
 `PermitsPerHourPerIp` (default 5) and `MaxPendingRequests` (default 100), each at least 1.
 

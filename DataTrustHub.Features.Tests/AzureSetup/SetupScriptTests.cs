@@ -108,13 +108,16 @@ public class SetupScriptTests
         Assert.Contains(expected, description);
     }
 
-    // The resource names are parameters, with the existing production resources as defaults
+    // The resource names are parameters, with the existing production resources as defaults; #180 AC1 adds
+    // the two email resources
     [Theory]
     [InlineData("ResourceGroup", "DataTrustHub")]
     [InlineData("ApiAppName", "datatrusthubapi")]
     [InlineData("WebAppName", "DataTrustHub")]
     [InlineData("SqlServerName", "datatrusthub")]
     [InlineData("DatabaseName", "datatrusthub")]
+    [InlineData("EmailServiceName", FakeAzure.EmailServiceName)]
+    [InlineData("CommunicationServiceName", FakeAzure.CommunicationServiceName)]
     public void SetupScript_ResourceNameParameter_DefaultsToProductionResource(string parameterName, string expectedDefault)
     {
         var parameter = Assert.Single(SetupScriptParser.Script.Parameters, parameter => parameter.Name == parameterName);

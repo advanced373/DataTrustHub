@@ -37,13 +37,16 @@ internal static class SetupScriptDryRun
             exit 0
         }
         if ($call -match '^webapp show .*defaultHostName') { $env:FAKE_AZ_HOST_NAME; exit 0 }
-        if ($call -match '^webapp show .*identity\.type') { exit 0 }
+        if ($call -match '^webapp show .*identity\.(type|principalId)') { exit 0 }
         if ($call -match '^webapp show .*serverFarmId') { $env:FAKE_AZ_PLAN_ID; exit 0 }
         if ($call -match '^webapp show .*appServicePlanId') { exit 0 }
         if ($call -match '^appservice plan show .*sku\.tier') { $env:FAKE_AZ_PLAN_TIER; exit 0 }
         if ($call -match '^webapp config show') { exit 0 }
         if ($call -match '^resource show') { exit 0 }
         if ($call -match '^sql server firewall-rule list') { exit 0 }
+        if ($call -match '^extension show') { 'communication'; exit 0 }
+        if ($call -match '^communication (email (domain )?)?list') { exit 0 }
+        if ($call -match '^role assignment list') { exit 0 }
         [Console]::Error.WriteLine("Fake az: unexpected command: $call")
         exit 99
         """;

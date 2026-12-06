@@ -14,11 +14,35 @@ internal sealed class FakeApp
     public string? PlanId { get; set; }
     public string? FtpsState { get; set; }
     public string? HealthCheckPath { get; set; }
+    public string? PrincipalId { get; set; }
 
     /// <summary>The basic publishing credentials policies, scm and ftp: "true" while they are allowed.</summary>
     public Dictionary<string, string> BasicAuth { get; set; } = [];
     public List<FakeSetting> Settings { get; set; } = [];
 }
+
+/// <summary>A domain of an Email Communication Services resource as the fake Azure holds it.</summary>
+internal sealed record FakeDomain(string Name, string Id, string MailFromSenderDomain);
+
+/// <summary>An Email Communication Services resource as the fake Azure holds it.</summary>
+internal sealed class FakeEmailService
+{
+    public string Name { get; set; } = string.Empty;
+    public string Id { get; set; } = string.Empty;
+    public List<FakeDomain> Domains { get; set; } = [];
+}
+
+/// <summary>A Communication Services resource as the fake Azure holds it.</summary>
+internal sealed class FakeCommunicationService
+{
+    public string Name { get; set; } = string.Empty;
+    public string Id { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public List<string> LinkedDomains { get; set; } = [];
+}
+
+/// <summary>A role assignment as the fake Azure holds it.</summary>
+internal sealed record FakeRoleAssignment(string PrincipalId, string Role, string Scope);
 
 /// <summary>
 /// The Azure state the stateful fake az (<see cref="SetupScriptRun"/>) reads and changes. It is written to a
@@ -48,6 +72,30 @@ internal sealed class FakeAzure
     internal const string ScmPolicy = "scm";
     internal const string FtpPolicy = "ftp";
     internal const string SystemAssigned = "SystemAssigned";
+    internal const string WebAppHostName = "fake-webapp.example.test";
+    internal const string ApiPrincipalId = "11111111-2222-3333-4444-555555555555";
+
+    // The email resources of #180 (ADR-0027), as the fake creates them: ids and host names follow the real
+    // Azure formats, the sender domain is the one Azure generates for the managed domain
+    internal const string EmailServiceName = "datatrusthub-email";
+    internal const string CommunicationServiceName = "datatrusthub-acs";
+    internal const string ManagedDomainName = "AzureManagedDomain";
+    internal const string EmailRoleName = "Communication and Email Service Owner";
+    internal const string ResourceIdPrefix = "/subscriptions/fake/resourceGroups/DataTrustHub/providers/Microsoft.Communication/";
+    internal const string EmailServiceId = ResourceIdPrefix + "emailServices/" + EmailServiceName;
+    internal const string ManagedDomainId = EmailServiceId + "/domains/" + ManagedDomainName;
+    internal const string CommunicationServiceId = ResourceIdPrefix + "communicationServices/" + CommunicationServiceName;
+    internal const string CommunicationHostSuffix = ".europe.communication.azure.com";
+    internal const string CommunicationHostName = CommunicationServiceName + CommunicationHostSuffix;
+    internal const string MailFromSenderDomain = "fake-guid.azurecomm.net";
+
+    // The API's email settings for the fake host names (#180 AC4)
+    internal const string EmailEndpointSetting = "Email__Endpoint";
+    internal const string EmailSenderAddressSetting = "Email__SenderAddress";
+    internal const string EmailSignInUrlSetting = "Email__SignInUrl";
+    internal const string EmailEndpoint = "https://" + CommunicationHostName;
+    internal const string EmailSenderAddress = "DoNotReply@" + MailFromSenderDomain;
+    internal const string EmailSignInUrl = "https://" + WebAppHostName + "/Account/Login";
 
     // The connection string the API must hold for the production defaults (managed identity, no password)
     internal const string ConnectionString = "Server=tcp:datatrusthub.database.windows.net,1433;Database=datatrusthub;" +
@@ -58,6 +106,12 @@ internal sealed class FakeAzure
     public Dictionary<string, FakeApp> Apps { get; set; } = [];
     public List<FakePlan> Plans { get; set; } = [];
     public List<string> FirewallRules { get; set; } = [];
+
+    /// <summary>Whether the Azure CLI extension communication is installed (az extension show succeeds).</summary>
+    public bool CommunicationExtension { get; set; } = true;
+    public List<FakeEmailService> EmailServices { get; set; } = [];
+    public List<FakeCommunicationService> CommunicationServices { get; set; } = [];
+    public List<FakeRoleAssignment> RoleAssignments { get; set; } = [];
 
     /// <summary>Regular expressions: an az call line matching one exits with an error (a failed read).</summary>
     public List<string> FailingReads { get; set; } = [];
@@ -73,7 +127,7 @@ internal sealed class FakeAzure
     {
         var azure = new FakeAzure { Plans = [new FakePlan(ProductionPlanId, tier)] };
         azure.Apps[ApiAppName] = NewApp(ProductionPlanId, ApiHostName);
-        azure.Apps[WebAppName] = NewApp(ProductionPlanId, "fake-webapp.example.test");
+        azure.Apps[WebAppName] = NewApp(ProductionPlanId, WebAppHostName);
         return azure;
     }
 
@@ -84,11 +138,13 @@ internal sealed class FakeAzure
         azure.FirewallRules.Add(FirewallRuleName);
         var api = azure.Apps[ApiAppName];
         api.IdentityType = SystemAssigned;
+        api.PrincipalId = ApiPrincipalId;
         api.Settings.Add(new FakeSetting(DryRunScenario.ConnectionStringSetting, ConnectionString));
         api.Settings.Add(new FakeSetting(DryRunScenario.JwtSecretSetting, ExistingJwtSecret));
         api.Settings.Add(new FakeSetting(ApiClientKeySetting, ExistingClientKey));
         azure.Apps[WebAppName].Settings.Add(new FakeSetting(SetupScriptRun.ApiBaseUrlSetting, ApiBaseUrl));
         azure.Apps[WebAppName].Settings.Add(new FakeSetting(WebAppClientKeySetting, ExistingClientKey));
+        AddEmailSetup(azure);
         foreach (var app in azure.Apps.Values)
         {
             app.FtpsState = FtpsDisabled;
@@ -97,6 +153,26 @@ internal sealed class FakeAzure
             app.HealthCheckPath = tier == FreeTier ? null : HealthCheckPath;
         }
         return azure;
+    }
+
+    /// <summary>The email resources of #180, linked, the API's role on them and its three email settings.</summary>
+    private static void AddEmailSetup(FakeAzure azure)
+    {
+        azure.EmailServices.Add(new FakeEmailService
+        {
+            Name = EmailServiceName, Id = EmailServiceId,
+            Domains = [new FakeDomain(ManagedDomainName, ManagedDomainId, MailFromSenderDomain)],
+        });
+        azure.CommunicationServices.Add(new FakeCommunicationService
+        {
+            Name = CommunicationServiceName, Id = CommunicationServiceId,
+            HostName = CommunicationHostName, LinkedDomains = [ManagedDomainId],
+        });
+        azure.RoleAssignments.Add(new FakeRoleAssignment(ApiPrincipalId, EmailRoleName, CommunicationServiceId));
+        var api = azure.Apps[ApiAppName];
+        api.Settings.Add(new FakeSetting(EmailEndpointSetting, EmailEndpoint));
+        api.Settings.Add(new FakeSetting(EmailSenderAddressSetting, EmailSenderAddress));
+        api.Settings.Add(new FakeSetting(EmailSignInUrlSetting, EmailSignInUrl));
     }
 
     /// <summary>The value of a setting the script sent to az, or null if it sent none.</summary>

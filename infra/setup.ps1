@@ -21,7 +21,13 @@
       - the health check path on both apps, only when their App Service plan is on a paid tier: on the
         Free tier (F1) it is skipped (see ADR-0024), because its pings keep both apps awake and spend
         the plan's daily CPU quota; it is applied once the plan moves to a paid tier;
-      - the SQL firewall rule that lets Azure services reach the server.
+      - the SQL firewall rule that lets Azure services reach the server;
+      - what the API needs to send the registration emails with Azure Communication Services (ADR-0027):
+        an Email Communication Services resource, its Azure-managed domain, a Communication Services
+        resource linked to that domain (all with data location Europe), the role Communication and
+        Email Service Owner for the API's managed identity on the Communication Services resource,
+        and the API's Email__Endpoint, Email__SenderAddress and Email__SignInUrl, read from Azure.
+        It needs the Azure CLI extension 'communication' and says how to add it when it is missing.
     Running it twice gives the same end state: every step reads the current state first and changes
     only what differs. After each change it reads the value back and stops with an error naming the
     step if Azure does not hold it. It never prints a secret value.
@@ -61,6 +67,8 @@ param(
     [string] $WebAppName = 'DataTrustHub',
     [string] $SqlServerName = 'datatrusthub',
     [string] $DatabaseName = 'datatrusthub',
+    [string] $EmailServiceName = 'datatrusthub-email',
+    [string] $CommunicationServiceName = 'datatrusthub-acs',
     [switch] $WhatIf,
     [switch] $Force,
     [switch] $RotateJwtSecret,
@@ -104,8 +112,30 @@ $ConfirmAnswer = 'yes'
 $MaxInputAttempts = 3
 $EmailPattern = '^[^@\s]+@[^@\s]+$'
 
+# Registration emails with Azure Communication Services (ADR-0027)
+$CommunicationExtension = 'communication'
+$AddExtensionCommand = "az extension add --name $CommunicationExtension"
+$GlobalLocation = 'global'
+$EmailDataLocation = 'Europe'
+$ManagedDomainName = 'AzureManagedDomain'
+$ManagedDomainManagement = 'AzureManaged'
+$EmailRoleName = 'Communication and Email Service Owner'
+$ServicePrincipalType = 'ServicePrincipal'
+$EmailEndpointSetting = 'Email__Endpoint'
+$EmailSenderAddressSetting = 'Email__SenderAddress'
+$EmailSignInUrlSetting = 'Email__SignInUrl'
+$EmailEndpointFormat = 'https://{0}'
+$EmailSenderAddressFormat = 'DoNotReply@{0}'
+$EmailSignInUrlFormat = 'https://{0}/Account/Login'
+
 $MaskedValue = '***'
 $ApiHostPlaceholder = '<API default host name>'
+$WebAppHostPlaceholder = '<WebApp default host name>'
+$ApiPrincipalPlaceholder = '<API managed identity principal id>'
+$CommunicationIdPlaceholder = '<Communication Services resource id>'
+$CommunicationHostPlaceholder = '<Communication Services host name>'
+$DomainIdPlaceholder = '<managed domain resource id>'
+$SenderDomainPlaceholder = '<managed domain sender domain>'
 $SubscriptionPlaceholder = '<not signed in>'
 $SettingsFilePlaceholder = '@<temporary settings file>'
 $SqlScriptPath = 'infra/sql/grant-roles.sql'
@@ -113,6 +143,8 @@ $PredictedStopExitCode = 1
 
 # State of the run
 $script:IsSignedIn = $false
+# False only in a dry run without the communication extension: its resources are then not read
+$script:CanReadCommunication = $true
 $script:Changes = New-Object System.Collections.Generic.List[string]
 # Steps at which a real run would stop, found by a signed-in dry run that still goes on
 $script:PredictedStops = New-Object System.Collections.Generic.List[string]
@@ -411,10 +443,10 @@ function Write-SettingsPreview {
     }
 }
 
-# Sets the API's connection string, JWT signing key, the client key (when one is to be written) and,
-# with -SeedAdmin, the admin seed; keeps every other setting.
+# Sets the API's connection string, JWT signing key, the client key (when one is to be written), the
+# email settings that differ and, with -SeedAdmin, the admin seed; keeps every other setting.
 function Set-ApiAppSettings {
-    param([string[]] $ExistingNames, [string] $ClientKey)
+    param([string[]] $ExistingNames, [string] $ClientKey, [hashtable] $EmailSettings)
     $settings = @{}
     $connectionString = $ConnectionStringFormat -f $SqlServerName, $DatabaseName
     if ((Get-AppSettingValue $ApiAppName $ConnectionStringSetting) -ne $connectionString) {
@@ -422,8 +454,18 @@ function Set-ApiAppSettings {
     }
     Add-JwtSecretSetting $settings $ExistingNames
     Add-ClientKeySetting $settings $ApiClientKeySetting $ClientKey
+    Add-ChangedSettings $settings $ApiAppName $EmailSettings
     Add-AdminSeedSettings $settings
     Set-AppSettings $ApiAppName $settings
+}
+
+# Adds to the settings each non-secret target setting whose value on the app differs.
+function Add-ChangedSettings {
+    param([hashtable] $Settings, [string] $AppName, [hashtable] $TargetSettings)
+    foreach ($name in $TargetSettings.Keys) {
+        $value = [string] $TargetSettings[$name]
+        if ((Get-AppSettingValue $AppName $name) -ne $value) { $Settings[$name] = $value }
+    }
 }
 
 # Sets the WebApp's Api__BaseUrl to the API's default host name, read from Azure, and the client key
@@ -431,7 +473,7 @@ function Set-ApiAppSettings {
 function Set-WebAppAppSettings {
     param([string] $ClientKey)
     $settings = @{}
-    $baseUrl = $ApiBaseUrlFormat -f (Get-ApiHostName)
+    $baseUrl = $ApiBaseUrlFormat -f (Get-AppHostName $ApiAppName $ApiHostPlaceholder)
     if ((Get-AppSettingValue $WebAppName $ApiBaseUrlSetting) -ne $baseUrl) {
         $settings[$ApiBaseUrlSetting] = $baseUrl
     }
@@ -439,14 +481,22 @@ function Set-WebAppAppSettings {
     Set-AppSettings $WebAppName $settings
 }
 
-# Reads the API's default host name; a dry run that reads nothing uses a placeholder.
-function Get-ApiHostName {
-    $apiHostName = Invoke-AzRead "the default host name of $ApiAppName" @(
+# Reads an app's default host name; a dry run that reads nothing uses the placeholder.
+function Get-AppHostName {
+    param([string] $AppName, [string] $Placeholder)
+    $hostName = Invoke-AzRead "the default host name of $AppName" @(
         'webapp', 'show', '--resource-group', $ResourceGroup,
-        '--name', $ApiAppName, '--query', 'defaultHostName', '--output', 'tsv')
-    if ($apiHostName) { return [string] $apiHostName }
-    if (-not $WhatIf) { throw "Cannot read the default host name of $ApiAppName." }
-    return $ApiHostPlaceholder
+        '--name', $AppName, '--query', 'defaultHostName', '--output', 'tsv')
+    return Resolve-ReadValue $hostName "the default host name of $AppName" $Placeholder
+}
+
+# Returns a value read from Azure. When it is empty, a real run stops with an error naming the step and
+# a dry run, which may not have read it or may only plan to create it, uses the placeholder.
+function Resolve-ReadValue {
+    param([object] $Value, [string] $Step, [string] $Placeholder)
+    if ($Value) { return [string] (@($Value)[0]) }
+    if (-not $WhatIf) { throw "Cannot read $Step." }
+    return $Placeholder
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -576,6 +626,167 @@ function Test-AzureServicesFirewallRuleExists {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Registration emails: Azure Communication Services (ADR-0027)
+# ---------------------------------------------------------------------------------------------
+
+# Checks that the Azure CLI has the communication extension, which every az communication command
+# needs. A real run stops before changing anything and says how to add it. A signed-in dry run warns,
+# lists it in the summary and plans the email resources as missing; a signed-out dry run checks nothing.
+function Assert-CommunicationExtension {
+    if (-not $script:IsSignedIn) { return }
+    $result = Invoke-Az @('extension', 'show', '--name', $CommunicationExtension, '--query', 'name', '--output', 'tsv')
+    if (($result.ExitCode -eq 0) -and $result.Output) { return }
+    $message = "The Azure CLI extension '$CommunicationExtension' is missing. Add it with " +
+        "'$AddExtensionCommand', then run this script again."
+    if (-not $WhatIf) { throw $message }
+    Write-Warning "$message A real run would stop here."
+    $script:PredictedStops.Add($message)
+    $script:CanReadCommunication = $false
+}
+
+# Reads one property of the resource with the given name from an az communication list command, or
+# returns $null when it does not exist. Nothing is read when the communication extension is missing.
+function Get-ListedResourceProperty {
+    param([string] $Step, [string[]] $ListArguments, [string] $Name, [string] $Property)
+    if (-not $script:CanReadCommunication) { return $null }
+    $value = Invoke-AzRead $Step ($ListArguments + @('--query', "[?name=='$Name'].$Property", '--output', 'tsv'))
+    if ($value) { return $value }
+    return $null
+}
+
+# Reads one property of the Email Communication Services resource, or $null when it does not exist.
+function Get-EmailServiceProperty {
+    param([string] $Property)
+    return Get-ListedResourceProperty "the Email Communication Services resource $EmailServiceName" @(
+        'communication', 'email', 'list', '--resource-group', $ResourceGroup) $EmailServiceName $Property
+}
+
+# Reads one property of the Azure-managed domain, or $null when it (or its email service) does not exist.
+function Get-ManagedDomainProperty {
+    param([string] $Property)
+    if (-not (Get-EmailServiceProperty 'id')) { return $null }
+    return Get-ListedResourceProperty "the domain $ManagedDomainName of $EmailServiceName" @(
+        'communication', 'email', 'domain', 'list', '--email-service-name', $EmailServiceName,
+        '--resource-group', $ResourceGroup) $ManagedDomainName $Property
+}
+
+# Reads one property of the Communication Services resource, or $null when it does not exist.
+function Get-CommunicationServiceProperty {
+    param([string] $Property)
+    return Get-ListedResourceProperty "the Communication Services resource $CommunicationServiceName" @(
+        'communication', 'list', '--resource-group', $ResourceGroup) $CommunicationServiceName $Property
+}
+
+# Creates the Email Communication Services resource, if it does not exist yet.
+function Add-EmailService {
+    if (Get-EmailServiceProperty 'id') { return }
+    $description = "Create the Email Communication Services resource $EmailServiceName"
+    Invoke-AzChange $description @(
+        'communication', 'email', 'create', '--name', $EmailServiceName, '--resource-group', $ResourceGroup,
+        '--location', $GlobalLocation, '--data-location', $EmailDataLocation)
+    Assert-ChangeApplied $description { [bool] (Get-EmailServiceProperty 'id') }
+}
+
+# Creates the Azure-managed domain of the email service, if it does not exist yet.
+function Add-ManagedDomain {
+    if (Get-ManagedDomainProperty 'id') { return }
+    $description = "Create the Azure-managed domain of $EmailServiceName"
+    Invoke-AzChange $description @(
+        'communication', 'email', 'domain', 'create', '--domain-name', $ManagedDomainName,
+        '--email-service-name', $EmailServiceName, '--resource-group', $ResourceGroup,
+        '--location', $GlobalLocation, '--domain-management', $ManagedDomainManagement)
+    Assert-ChangeApplied $description { [bool] (Get-ManagedDomainProperty 'id') }
+}
+
+# Creates the Communication Services resource, if it does not exist yet.
+function Add-CommunicationService {
+    if (Get-CommunicationServiceProperty 'id') { return }
+    $description = "Create the Communication Services resource $CommunicationServiceName"
+    Invoke-AzChange $description @(
+        'communication', 'create', '--name', $CommunicationServiceName, '--resource-group', $ResourceGroup,
+        '--location', $GlobalLocation, '--data-location', $EmailDataLocation)
+    Assert-ChangeApplied $description { [bool] (Get-CommunicationServiceProperty 'id') }
+}
+
+# Links the Communication Services resource to the Azure-managed domain, if it is not linked yet.
+function Connect-ManagedDomain {
+    $domainId = Resolve-ReadValue (Get-ManagedDomainProperty 'id') `
+        "the resource id of $ManagedDomainName" $DomainIdPlaceholder
+    if (Test-ManagedDomainLinked $domainId) { return }
+    $description = "Link $CommunicationServiceName to the Azure-managed domain of $EmailServiceName"
+    Invoke-AzChange $description @(
+        'communication', 'update', '--name', $CommunicationServiceName, '--resource-group', $ResourceGroup,
+        '--linked-domains', $domainId)
+    Assert-ChangeApplied $description { Test-ManagedDomainLinked $domainId }
+}
+
+# Tells whether the Communication Services resource is linked to the domain (resource ids compare
+# case-insensitively). A domain only planned in a dry run is not linked.
+function Test-ManagedDomainLinked {
+    param([string] $DomainId)
+    if ($DomainId -eq $DomainIdPlaceholder) { return $false }
+    $linkedDomains = @(Get-CommunicationServiceProperty 'linkedDomains[]')
+    return ($linkedDomains -contains $DomainId)
+}
+
+# Grants the API's managed identity the role that sends email on the Communication Services resource,
+# if it does not have it yet. The identity is given by object id, so no Microsoft Graph lookup is needed.
+function Grant-EmailSenderRole {
+    $principalId = Resolve-ReadValue (Get-ApiPrincipalId) `
+        "the managed identity of $ApiAppName" $ApiPrincipalPlaceholder
+    $scope = Resolve-ReadValue (Get-CommunicationServiceProperty 'id') `
+        "the resource id of $CommunicationServiceName" $CommunicationIdPlaceholder
+    if (Test-EmailSenderRoleAssigned $principalId $scope) { return }
+    $description = "Grant $ApiAppName the role $EmailRoleName on $CommunicationServiceName"
+    Invoke-AzChange $description @(
+        'role', 'assignment', 'create', '--assignee-object-id', $principalId,
+        '--assignee-principal-type', $ServicePrincipalType, '--role', $EmailRoleName, '--scope', $scope)
+    Assert-ChangeApplied $description { Test-EmailSenderRoleAssigned $principalId $scope }
+}
+
+# Reads the principal id of the API's system-assigned managed identity.
+function Get-ApiPrincipalId {
+    return Invoke-AzRead "the managed identity of $ApiAppName" @(
+        'webapp', 'show', '--resource-group', $ResourceGroup,
+        '--name', $ApiAppName, '--query', 'identity.principalId', '--output', 'tsv')
+}
+
+# Tells whether the principal holds the email role at the scope. A placeholder (a dry run planning the
+# identity or the resource) holds nothing.
+function Test-EmailSenderRoleAssigned {
+    param([string] $PrincipalId, [string] $Scope)
+    if (($PrincipalId -eq $ApiPrincipalPlaceholder) -or ($Scope -eq $CommunicationIdPlaceholder)) { return $false }
+    $principalIds = @(Invoke-AzRead "the role assignments on $CommunicationServiceName" @(
+        'role', 'assignment', 'list', '--scope', $Scope, '--role', $EmailRoleName,
+        '--query', '[].principalId', '--output', 'tsv'))
+    return ($principalIds -contains $PrincipalId)
+}
+
+# Returns the API's email settings, built from host names read from Azure (never written in the
+# repository); a dry run uses placeholders for what it could not read or only plans to create.
+function Get-EmailSettings {
+    $hostName = Resolve-ReadValue (Get-CommunicationServiceProperty 'hostName') `
+        "the host name of $CommunicationServiceName" $CommunicationHostPlaceholder
+    $senderDomain = Resolve-ReadValue (Get-ManagedDomainProperty 'mailFromSenderDomain') `
+        "the sender domain of $ManagedDomainName" $SenderDomainPlaceholder
+    $webAppHostName = Get-AppHostName $WebAppName $WebAppHostPlaceholder
+    return @{
+        $EmailEndpointSetting = $EmailEndpointFormat -f $hostName
+        $EmailSenderAddressSetting = $EmailSenderAddressFormat -f $senderDomain
+        $EmailSignInUrlSetting = $EmailSignInUrlFormat -f $webAppHostName
+    }
+}
+
+# Creates and wires what the API needs to send email; its settings come from Get-EmailSettings.
+function Set-EmailResources {
+    Add-EmailService
+    Add-ManagedDomain
+    Add-CommunicationService
+    Connect-ManagedDomain
+    Grant-EmailSenderRole
+}
+
+# ---------------------------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------------------------
 
@@ -607,12 +818,15 @@ function Write-PredictedStops {
 # Main
 # ---------------------------------------------------------------------------------------------
 $subscriptionName = Get-SignedInSubscription
+Assert-CommunicationExtension
 Confirm-Run $subscriptionName
 Enable-ApiManagedIdentity
+Set-EmailResources
+$emailSettings = Get-EmailSettings
 $apiSettingNames = Get-AppSettingNames $ApiAppName
 $webAppSettingNames = Get-AppSettingNames $WebAppName
 $clientKey = Get-NewClientKey $apiSettingNames $webAppSettingNames
-Set-ApiAppSettings $apiSettingNames $clientKey
+Set-ApiAppSettings $apiSettingNames $clientKey $emailSettings
 Set-WebAppAppSettings $clientKey
 foreach ($appName in @($ApiAppName, $WebAppName)) {
     Disable-Ftp $appName

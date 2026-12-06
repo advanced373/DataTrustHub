@@ -32,6 +32,9 @@ else if (Model.Items.Count > 0)
                     <tr>
                         <td>@organization.Name</td>
                         <td class="text-end">
+                            <a class="btn btn-sm btn-outline-secondary" asp-action="@nameof(DataTrustHub.Controllers.OrganizationsController.Edit)" asp-route-id="@organization.Id">
+                                <i class="bi bi-pencil"></i> Edit
+                            </a>
                             <a class="btn btn-sm btn-outline-secondary" asp-action="@nameof(DataTrustHub.Controllers.OrganizationsController.AppointAdmin)" asp-route-id="@organization.Id">
                                 <i class="bi bi-person-gear"></i> Appoint admin
                             </a>

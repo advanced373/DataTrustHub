@@ -1,4 +1,3 @@
-using DataTrustHub.Features.DataManagement;
 using DataTrustHub.Features.Tests.DataManagement.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -6,8 +5,9 @@ using static DataTrustHub.Features.Tests.DataManagement.Helpers.ReadRuleScenario
 
 namespace DataTrustHub.Features.Tests.DataManagement;
 
-// The read rule (ADR-0014, invariant D3') has an entity form, DataItem.IsReadableBy, and a SQL form,
-// DataAccess.VisibleTo. These tests keep the two forms in line on one shared scenario (#99).
+// The read rule (ADR-0014, ADR-0015, invariant D3'') has an entity form, DataItem.IsReadableBy, and a SQL form,
+// DataAccess.VisibleTo. These tests keep the two forms in line on one shared scenario (#99), on SQLite; the same
+// rows are held against SQL Server LocalDB by ReadRuleEquivalenceSqlServerTests.
 public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture<ReadRuleScenario>
 {
     private const string PersonalOwnerBranch = "personal, owner";
@@ -20,11 +20,20 @@ public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture
     private const string AboveLevelBranch = "clearance above level";
     private const string NeedToKnowBranch = "admin without clearance (need-to-know)";
     private const string OtherUsersClearanceBranch = "clearance held by another user";
+    private const string ActiveShareBranch = "personal, active share (no expiry or expiring later)";
+    private const string RevokedShareBranch = "personal, revoked share";
+    private const string ExpiredShareBranch = "personal, share expired (expiry at or before now)";
+    private const string OtherItemShareBranch = "personal, share of another item";
+    private const string OtherRecipientShareBranch = "personal, share to another recipient";
+    private const string ClassifiedShareBranch = "classified, share gives nothing (clearance only)";
+    private const string DeletedShareBranch = "deleted, share gives nothing";
 
     private static readonly string[] Branches =
     [
         PersonalOwnerBranch, ClassifiedOwnerBranch, DeletedBranch, PersonalNonOwnerBranch, OtherPolicyBranch,
-        BelowLevelBranch, EqualLevelBranch, AboveLevelBranch, NeedToKnowBranch, OtherUsersClearanceBranch
+        BelowLevelBranch, EqualLevelBranch, AboveLevelBranch, NeedToKnowBranch, OtherUsersClearanceBranch,
+        ActiveShareBranch, RevokedShareBranch, ExpiredShareBranch, OtherItemShareBranch, OtherRecipientShareBranch,
+        ClassifiedShareBranch, DeletedShareBranch
     ];
 
     // Each branch of the rule, with at least one true and one false outcome
@@ -72,7 +81,28 @@ public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture
         { OtherUsersClearanceBranch, Admin, ApolloTopSecret, false },
         { NeedToKnowBranch, Admin, AdminPersonal, true },
         { NeedToKnowBranch, Admin, ApolloPublic, false },
-        { NeedToKnowBranch, Admin, OwnerPersonal, false }
+        { NeedToKnowBranch, Admin, OwnerPersonal, false },
+        // D3'' (#3): a share of a personal item, active at now, lets its recipient read it
+        { ActiveShareBranch, ShareRecipient, SharedWithoutExpiry, true },
+        { ActiveShareBranch, ShareRecipient, SharedUntilLater, true },
+        { ActiveShareBranch, ShareRecipient, SharedRevokedThenAgain, true },
+        { ActiveShareBranch, UnclearedUser, SharedWithoutExpiry, false },
+        { RevokedShareBranch, ShareRecipient, SharedRevoked, false },
+        { RevokedShareBranch, Owner, SharedRevoked, true },
+        { ExpiredShareBranch, ShareRecipient, SharedExpired, false },
+        { ExpiredShareBranch, ShareRecipient, SharedExpiringNow, false },
+        { ExpiredShareBranch, Owner, SharedExpired, true },
+        { OtherItemShareBranch, ShareRecipient, OwnerPersonal, false },
+        { OtherItemShareBranch, ShareRecipient, SharedWithoutExpiry, true },
+        { OtherRecipientShareBranch, ShareRecipient, SharedWithInternalReader, false },
+        { OtherRecipientShareBranch, InternalReader, SharedWithInternalReader, true },
+        { OtherRecipientShareBranch, InternalReader, SharedWithoutExpiry, false },
+        { ClassifiedShareBranch, ShareRecipient, SharedApolloSecret, false },
+        { ClassifiedShareBranch, InternalReader, SharedApolloSecret, false },
+        { ClassifiedShareBranch, ApolloSecretReader, SharedApolloSecret, true },
+        { DeletedShareBranch, ShareRecipient, SharedDeleted, false },
+        { DeletedShareBranch, Owner, SharedDeleted, false },
+        { DeletedShareBranch, ShareRecipient, SharedWithoutExpiry, true }
     };
 
     [Fact]
@@ -86,24 +116,7 @@ public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture
     [Fact]
     public async Task ReadRule_EveryUserAndDataItemPair_EntityFormEqualsSqlForm()
     {
-        var mismatches = new List<string>();
-
-        foreach (var userKey in scenario.Users.Keys)
-        {
-            var visibleIds = await VisibleIdsAsync(userKey);
-            mismatches.AddRange(scenario.DataItems
-                .Select(entry => (
-                    ItemKey: entry.Key,
-                    Entity: IsReadable(userKey, entry.Key),
-                    Sql: visibleIds.Contains(entry.Value.Id)))
-                .Where(pair => pair.Entity != pair.Sql)
-                .Select(pair => $"user '{userKey}', data item '{pair.ItemKey}': "
-                    + $"IsReadableBy = {pair.Entity}, in VisibleTo = {pair.Sql}"));
-        }
-
-        Assert.True(mismatches.Count == 0,
-            "The entity form and the SQL form of the read rule disagree:" + Environment.NewLine
-            + string.Join(Environment.NewLine, mismatches));
+        await ReadRuleForms.AssertEveryPairAgreesAsync(scenario);
     }
 
     [Theory]
@@ -111,12 +124,7 @@ public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture
     public async Task ReadRule_BranchCase_BothFormsGiveExpectedOutcome(
         string branch, string userKey, string itemKey, bool expected)
     {
-        var entityForm = IsReadable(userKey, itemKey);
-        var sqlForm = (await VisibleIdsAsync(userKey)).Contains(scenario.DataItems[itemKey].Id);
-
-        Assert.True(entityForm == expected && sqlForm == expected,
-            $"[{branch}] user '{userKey}', data item '{itemKey}': expected {expected}, "
-            + $"IsReadableBy = {entityForm}, in VisibleTo = {sqlForm}");
+        await ReadRuleForms.AssertBranchCaseAsync(scenario, branch, userKey, itemKey, expected);
     }
 
     [Fact]
@@ -127,22 +135,5 @@ public class ReadRuleEquivalenceTests(ReadRuleScenario scenario) : IClassFixture
             .ToDictionary(group => group.Key, group => group.Distinct().Count());
 
         Assert.All(Branches, branch => Assert.Equal(2, outcomesByBranch.GetValueOrDefault(branch)));
-    }
-
-    // Passes every user's clearances, so the entity form must filter by user just as the SQL form does
-    private bool IsReadable(string userKey, string itemKey) =>
-        scenario.DataItems[itemKey].IsReadableBy(scenario.Users[userKey].Id, scenario.AllClearances);
-
-    private async Task<HashSet<Guid>> VisibleIdsAsync(string userKey)
-    {
-        await using var db = scenario.CreateContext();
-        var userId = scenario.Users[userKey].Id;
-
-        var visibleIds = await db.DataItems.AsNoTracking()
-            .VisibleTo(db, userId)
-            .Select(item => item.Id)
-            .ToListAsync();
-
-        return visibleIds.ToHashSet();
     }
 }

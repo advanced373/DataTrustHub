@@ -1,19 +1,31 @@
 using DataTrustHub.Domain.Memberships;
-using DataTrustHub.Infrastructure.Persistance;
 using DataTrustHub.Infrastructure.Persistance.Model;
 
-namespace DataTrustHub.Features.DataManagement;
+namespace DataTrustHub.Infrastructure.Persistance.ReadModels;
 
-// The read rule for data items, shared by the DataManagement read slices (#5), in its SQL form
-// (ADR-0014, D3'): a non-deleted personal item (no policy) is visible to its owner only; a
+// The read rule for data items, shared by the data item read side (#5, ADR-0012 step 4), in its SQL form
+// (ADR-0014, ADR-0015, D3''): a non-deleted personal item (no policy) is visible to its owner and to the
+// recipient of a share of it that is active at now (Share.IsActiveAt: not revoked, not expired); a
 // non-deleted classified item is visible only to holders of a clearance on the item's policy with a
-// priority at least the item's, the owner included. Personal items match no clearance, because their
-// policy is NULL. The Admin role grants nothing here (need-to-know).
-public static class DataAccess
+// priority at least the item's, the owner included, and a share of it gives nothing. Personal items match
+// no clearance, because their policy is NULL. The Admin role grants nothing here (need-to-know). Internal,
+// so no Features handler can call it (ADR-0012 step 5); the equivalence tests reach it through
+// InternalsVisibleTo to hold each SQL form against its entity form (#99).
+internal static class DataAccess
 {
-    public static IQueryable<DbDataItem> VisibleTo(this IQueryable<DbDataItem> items, DContext db, Guid userId) =>
+    public static IQueryable<DbDataItem> VisibleTo(
+        this IQueryable<DbDataItem> items,
+        DContext db,
+        Guid userId,
+        DateTime now) =>
         items.Where(item => !item.IsDeleted
-            && ((item.PolicyId == null && item.OwnerUserId == userId)
+            && ((item.PolicyId == null
+                    && (item.OwnerUserId == userId
+                        || db.Shares.Any(share =>
+                            share.DataItemId == item.Id
+                            && share.RecipientUserId == userId
+                            && share.RevokedAt == null
+                            && (share.ExpiresAt == null || share.ExpiresAt > now))))
                 || db.Clearances.Any(clearance =>
                     clearance.UserId == userId
                     && clearance.PolicyId == item.PolicyId

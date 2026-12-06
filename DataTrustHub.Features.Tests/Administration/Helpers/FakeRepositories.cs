@@ -5,6 +5,7 @@ using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Organizations;
 using DataTrustHub.Domain.Policies;
 using DataTrustHub.Domain.Registrations;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 
 namespace DataTrustHub.Features.Tests.Administration.Helpers;
@@ -96,6 +97,7 @@ internal sealed class FakeOrganizationRepository : IOrganizationRepository
 {
     internal List<Organization> Stored { get; } = [];
     internal List<Organization> Added { get; } = [];
+    internal List<Organization> Updated { get; } = [];
     internal List<Organization> Removed { get; } = [];
 
     internal Organization Seed(string name)
@@ -114,7 +116,16 @@ internal sealed class FakeOrganizationRepository : IOrganizationRepository
     public Task<bool> NameExistsAsync(string name, CancellationToken cancellationToken) =>
         Task.FromResult(Stored.Any(o => o.Name == name));
 
+    public Task<bool> NameExistsForOtherAsync(string name, Guid excludingOrganizationId, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.Any(o => o.Id != excludingOrganizationId && o.Name == name));
+
     public void Add(Organization organization) => Added.Add(organization);
+
+    public Task UpdateAsync(Organization organization, CancellationToken cancellationToken)
+    {
+        Updated.Add(organization);
+        return Task.CompletedTask;
+    }
 
     public Task RemoveAsync(Organization organization, CancellationToken cancellationToken)
     {
@@ -127,6 +138,7 @@ internal sealed class FakePolicyRepository : IPolicyRepository
 {
     internal List<Policy> Stored { get; } = [];
     internal List<Policy> Added { get; } = [];
+    internal List<Policy> Updated { get; } = [];
     internal List<Policy> Removed { get; } = [];
 
     internal Policy Seed(string name, Guid organizationId)
@@ -145,6 +157,10 @@ internal sealed class FakePolicyRepository : IPolicyRepository
     public Task<bool> NameExistsInOrganizationAsync(string name, Guid organizationId, CancellationToken cancellationToken) =>
         Task.FromResult(Stored.Any(p => p.Name == name && p.OrganizationId == organizationId));
 
+    public Task<bool> NameExistsForOtherInOrganizationAsync(
+        string name, Guid organizationId, Guid excludingPolicyId, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.Any(p => p.Id != excludingPolicyId && p.Name == name && p.OrganizationId == organizationId));
+
     public Task<bool> AnyInOrganizationAsync(Guid organizationId, CancellationToken cancellationToken) =>
         Task.FromResult(Stored.Any(p => p.OrganizationId == organizationId));
 
@@ -152,6 +168,12 @@ internal sealed class FakePolicyRepository : IPolicyRepository
         Task.FromResult<IReadOnlyList<Guid>>(Stored.Where(p => p.OrganizationId == organizationId).Select(p => p.Id).ToList());
 
     public void Add(Policy policy) => Added.Add(policy);
+
+    public Task UpdateAsync(Policy policy, CancellationToken cancellationToken)
+    {
+        Updated.Add(policy);
+        return Task.CompletedTask;
+    }
 
     public Task RemoveAsync(Policy policy, CancellationToken cancellationToken)
     {
@@ -166,6 +188,7 @@ internal sealed class FakeClearanceRepository : IClearanceRepository
     internal HashSet<Guid> PoliciesWithClearances { get; } = [];
     internal List<Clearance> Stored { get; } = [];
     internal List<Clearance> Added { get; } = [];
+    internal List<Clearance> Updated { get; } = [];
     internal List<Clearance> Removed { get; } = [];
 
     internal Clearance Seed(Guid userId, Guid policyId)
@@ -190,6 +213,12 @@ internal sealed class FakeClearanceRepository : IClearanceRepository
     public Task AddAsync(Clearance clearance, CancellationToken cancellationToken)
     {
         Added.Add(clearance);
+        return Task.CompletedTask;
+    }
+
+    public Task UpdateAsync(Clearance clearance, CancellationToken cancellationToken)
+    {
+        Updated.Add(clearance);
         return Task.CompletedTask;
     }
 
@@ -312,13 +341,72 @@ internal sealed class FakeRegistrationRequestRepository : IRegistrationRequestRe
     }
 }
 
-// A recognisable, reversible "hash" so tests can tell a hashed password from a plain one
+// A recognisable, reversible "hash" so tests can tell a hashed password from a plain one. A hash with the
+// legacy prefix stands for a password hash in an older format: it verifies as SuccessRehashNeeded (#167).
+// Counts the HashPassword calls, so a test can see the timing-equalising work of sign-in
 internal sealed class FakePasswordHasher : IPasswordHasher
 {
     internal const string HashPrefix = "hashed:";
+    internal const string LegacyHashPrefix = "legacy:";
 
-    public string HashPassword(string password) => HashPrefix + password;
+    internal int HashPasswordCalls { get; private set; }
 
-    public bool VerifyHashedPassword(string hashedPassword, string providedPassword) =>
-        hashedPassword == HashPassword(providedPassword);
+    public string HashPassword(string password)
+    {
+        HashPasswordCalls++;
+        return HashPrefix + password;
+    }
+
+    public PasswordVerificationResult VerifyHashedPassword(string hashedPassword, string providedPassword)
+    {
+        if (hashedPassword == HashPrefix + providedPassword) return PasswordVerificationResult.Success;
+        if (hashedPassword == LegacyHashPrefix + providedPassword) return PasswordVerificationResult.SuccessRehashNeeded;
+        return PasswordVerificationResult.Failed;
+    }
+}
+
+// Shares in memory, with the port's semantics for the two cascades (ADR-0015): revoking an item's shares goes
+// through Share.Revoke, so a share already revoked keeps its time; removing a user's shares takes those where the
+// user is the recipient or the one who shared. Each cascade call is recorded with the commits made before it, so a
+// test sees whether it was staged for the use case's single save
+internal sealed class FakeShareRepository(Func<int> commitsSoFar) : IShareRepository
+{
+    internal List<Share> Stored { get; } = [];
+    internal List<Share> Removed { get; } = [];
+    internal List<(Guid DataItemId, DateTime RevokedAt, int CommitsBefore)> RevokeAllForDataItemCalls { get; } = [];
+    internal List<(Guid UserId, int CommitsBefore)> RemoveAllForUserCalls { get; } = [];
+
+    internal Share Seed(Guid dataItemId, Guid recipientUserId, Guid sharedByUserId, DateTime sharedAt)
+    {
+        var share = Share.Create(dataItemId, recipientUserId, sharedByUserId, sharedAt, expiresAt: null).Value;
+        Stored.Add(share);
+        return share;
+    }
+
+    public Task<Share?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.SingleOrDefault(s => s.Id == id));
+
+    public Task<bool> HasActiveAsync(Guid dataItemId, Guid recipientUserId, DateTime now, CancellationToken cancellationToken) =>
+        Task.FromResult(Stored.Any(s => s.DataItemId == dataItemId && s.RecipientUserId == recipientUserId && s.IsActiveAt(now)));
+
+    public void Add(Share share) => Stored.Add(share);
+
+    public Task UpdateAsync(Share share, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task RevokeAllForDataItemAsync(Guid dataItemId, DateTime revokedAt, CancellationToken cancellationToken)
+    {
+        RevokeAllForDataItemCalls.Add((dataItemId, revokedAt, commitsSoFar()));
+        foreach (var share in Stored.Where(s => s.DataItemId == dataItemId))
+            share.Revoke(revokedAt);
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveAllForUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        RemoveAllForUserCalls.Add((userId, commitsSoFar()));
+        var removed = Stored.Where(s => s.RecipientUserId == userId || s.SharedByUserId == userId).ToList();
+        foreach (var share in removed) Stored.Remove(share);
+        Removed.AddRange(removed);
+        return Task.CompletedTask;
+    }
 }

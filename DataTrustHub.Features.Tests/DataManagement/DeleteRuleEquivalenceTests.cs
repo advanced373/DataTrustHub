@@ -2,11 +2,13 @@ using DataTrustHub.Domain.Abstractions;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
 using DataTrustHub.Domain.Policies;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Features._Shared.Auditing;
-using DataTrustHub.Features.DataManagement;
 using DataTrustHub.Features.DataManagement.DeleteDataItem;
 using DataTrustHub.Features.Tests.DataManagement.Helpers;
+using DataTrustHub.Features.Tests.Helpers;
 using DataTrustHub.Infrastructure.Persistance;
+using DataTrustHub.Infrastructure.Persistance.ReadModels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -159,8 +161,10 @@ public class DeleteRuleEquivalenceTests(DeleteRuleScenario scenario) : IClassFix
             provider.GetRequiredService<IDataItemRepository>(),
             provider.GetRequiredService<IPolicyRepository>(),
             provider.GetRequiredService<IMembershipRepository>(),
+            provider.GetRequiredService<IShareRepository>(),
             new NeverSavingUnitOfWork(),
-            new AuditScope());
+            new AuditScope(),
+            new TestClock());
 
         var command = new DeleteDataItemCommand(scenario.DataItems[itemKey].Id, scenario.Users[userKey].Id);
         var result = await handler.Handle(command, default);

@@ -1,0 +1,81 @@
+@using DataTrustHub.Controllers
+@model ShareDataItemViewModel
+@{
+    ViewData["Title"] = "Share";
+}
+
+<div class="row justify-content-center">
+    <div class="col-lg-9">
+        <div class="card shadow-sm mb-4">
+            <div class="card-body p-4">
+                <h1 class="h3 mb-1">Share "@Model.DataItemName"</h1>
+                <p class="text-muted mb-4">
+                    The recipient can view and download the file, nothing more. For a classified file their
+                    clearance must already allow reading it.
+                    <a asp-controller="@ControllerNames.Data" asp-action="@nameof(DataController.Index)">Back to my data</a>
+                </p>
+                <form asp-action="@nameof(SharesController.Share)" asp-route-id="@Model.DataItemId" method="post">
+                    <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-7">
+                            <label asp-for="RecipientEmail" class="form-label"></label>
+                            <input asp-for="RecipientEmail" class="form-control" autocomplete="off" placeholder="name@example.com" />
+                            <span asp-validation-for="RecipientEmail" class="text-danger"></span>
+                        </div>
+                        <div class="col-md-5">
+                            <label asp-for="ExpiresOn" class="form-label"></label>
+                            <input id="ExpiresOn" name="ExpiresOn" type="date" class="form-control" value="@Model.ExpiresOnInput" />
+                            <div class="form-text">Optional. The share ends at the end of this day (UTC).</div>
+                            <span asp-validation-for="ExpiresOn" class="text-danger"></span>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-share"></i> Share</button>
+                </form>
+            </div>
+        </div>
+
+        <h2 class="h5 mb-3">Active shares</h2>
+        @if (Model.Shares.Count == 0)
+        {
+            <p class="text-muted">Not shared with anyone yet.</p>
+        }
+        else
+        {
+            <div class="card shadow-sm">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Recipient</th>
+                            <th>Shared at</th>
+                            <th>Expires at</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var share in Model.Shares)
+                        {
+                            <tr>
+                                <td>@share.RecipientEmail</td>
+                                <td class="small text-nowrap">@ShareDisplay.TimeOf(share.SharedAt)</td>
+                                <td class="small text-nowrap">@ShareDisplay.ExpiryOf(share.ExpiresAt)</td>
+                                <td class="text-end text-nowrap">
+                                    <form asp-action="@nameof(SharesController.Revoke)" asp-route-id="@Model.DataItemId" asp-route-shareId="@share.ShareId"
+                                          method="post" class="d-inline" onsubmit="return confirm(this.dataset.confirm);"
+                                          data-confirm="@($"Revoke the share with {share.RecipientEmail}?")">
+                                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Revoke">
+                                            <i class="bi bi-x-circle"></i> Revoke
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

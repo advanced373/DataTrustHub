@@ -11,6 +11,9 @@ using DataTrustHub.Features.Administration.DeleteOrganization;
 using DataTrustHub.Features.Administration.DeletePolicy;
 using DataTrustHub.Features.Administration.LeaveOrganization;
 using DataTrustHub.Features.Administration.RemoveMember;
+using DataTrustHub.Features.Administration.RenameOrganization;
+using DataTrustHub.Features.Administration.RenamePolicy;
+using DataTrustHub.Features.Administration.UpdateClearance;
 using NetArchTest.Rules;
 using Xunit;
 using static DataTrustHub.Features.Tests.Architecture.ArchitectureConstants;
@@ -24,11 +27,14 @@ public class AdministrationCommandHandlerArchitectureTests
     [
         typeof(CreateOrganizationHandler),
         typeof(CreatePolicyHandler),
+        typeof(RenameOrganizationHandler),
+        typeof(RenamePolicyHandler),
         typeof(DeleteOrganizationHandler),
         typeof(DeletePolicyHandler),
         typeof(CreateAccountHandler),
         typeof(DeleteAccountHandler),
         typeof(CreateClearanceHandler),
+        typeof(UpdateClearanceHandler),
         typeof(DeleteClearanceHandler),
         typeof(AppointOrganizationAdminHandler),
         typeof(AddMemberHandler),

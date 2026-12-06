@@ -1,4 +1,4 @@
-using DataTrustHub.Infrastructure.Persistance.Model;
+using DataTrustHub.Domain.Auditing;
 
 namespace DataTrustHub.Features.Administration.ListAuditRecords;
 
@@ -10,7 +10,7 @@ internal static class Constants
     // The newest records only; no paging in the MVP
     internal const int MaxRecords = 200;
 
-    internal const int ActionMaxLength = DbAuditRecord.ActionMaxLength;
+    internal const int ActionMaxLength = AuditRecord.ActionMaxLength;
 }
 
 // The tenant-level actions: the platform's own use cases, the only ones the platform admin sees. Actions
@@ -20,6 +20,7 @@ internal static class Constants
 internal static class TenantLevelActions
 {
     internal const string CreateOrganization = "CreateOrganization";
+    internal const string RenameOrganization = "RenameOrganization";
     internal const string DeleteOrganization = "DeleteOrganization";
     internal const string AppointOrganizationAdmin = "AppointOrganizationAdmin";
     internal const string CreateAccount = "CreateAccount";
@@ -32,6 +33,7 @@ internal static class TenantLevelActions
     internal static readonly string[] All =
     [
         CreateOrganization,
+        RenameOrganization,
         DeleteOrganization,
         AppointOrganizationAdmin,
         CreateAccount,

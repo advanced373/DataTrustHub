@@ -1,3 +1,5 @@
+using DataTrustHub.Domain.Users;
+using DataTrustHub.Features._Shared.Auditing;
 using DataTrustHub.Features._Shared.Jwt;
 using DataTrustHub.Features._Shared.Registration;
 using DataTrustHub.Features.Authentication.LoginUser;
@@ -13,7 +15,8 @@ namespace DataTrustHub.Features.Tests.Authentication;
 
 // ADR-0012 step 3c: register and login run on repositories. Register commits once, only on success (since
 // #172 it stores a registration request, not a user);
-// login never commits. The handlers are built directly with fakes, so no database is involved.
+// login commits only to replace a password hash in an older format (#167, see LoginUserRehashHandlerTests).
+// The handlers are built directly with fakes, so no database is involved.
 public class AuthenticationHandlerTests
 {
     private const string Email = "Handler.Auth@Example.com";
@@ -30,6 +33,7 @@ public class AuthenticationHandlerTests
     private readonly FakePasswordHasher _hasher = new();
     private readonly CountingUnitOfWork _unitOfWork = new();
     private readonly RecordingJwtTokenGenerator _jwtGenerator = new();
+    private readonly AuditScope _auditScope = new();
 
     // --- RegisterUser ---
 
@@ -44,7 +48,7 @@ public class AuthenticationHandlerTests
         var added = Assert.Single(_registrationRequests.Added);
         Assert.Equal((result.Value, NormalizedEmail, _clock.UtcNow), (added.Id, added.Email, added.RequestedAt));
         Assert.NotEqual(Password, added.HashedPassword);
-        Assert.True(_hasher.VerifyHashedPassword(added.HashedPassword, Password));
+        Assert.Equal(PasswordVerificationResult.Success, _hasher.VerifyHashedPassword(added.HashedPassword, Password));
         Assert.Equal(1, _unitOfWork.SaveChangesCalls);
     }
 
@@ -97,6 +101,38 @@ public class AuthenticationHandlerTests
         Assert.Equal(0, _unitOfWork.SaveChangesCalls);
     }
 
+    // --- AC1 and AC2 of #134: the signed-in user is the actor of a successful sign-in only ---
+
+    [Fact]
+    public async Task LoginUser_ValidCredentials_SetsTheSignedInUserAsTheActor()
+    {
+        var user = _users.Seed(Email);
+
+        await LoginHandler().Handle(new LoginUserCommand(Email, Email), default);
+
+        Assert.Equal(user.Id, _auditScope.ActorUserId);
+    }
+
+    [Fact]
+    public async Task LoginUser_WrongPassword_SetsNoActor()
+    {
+        _users.Seed(Email);
+
+        await LoginHandler().Handle(new LoginUserCommand(Email, WrongPassword), default);
+
+        Assert.Null(_auditScope.ActorUserId);
+    }
+
+    [Fact]
+    public async Task LoginUser_UnknownEmail_SetsNoActor()
+    {
+        _users.Seed(Email);
+
+        await LoginHandler().Handle(new LoginUserCommand(UnknownEmail, Password), default);
+
+        Assert.Null(_auditScope.ActorUserId);
+    }
+
     // --- AC2 and AC4 of #123: a case or space variant is the same address (U7) ---
 
     [Fact]
@@ -143,7 +179,7 @@ public class AuthenticationHandlerTests
     private RegisterUserHandler RegisterHandler() =>
         new(_users, _registrationRequests, _hasher, _unitOfWork, Options.Create(new RegistrationOptions()), _clock);
 
-    private LoginUserHandler LoginHandler() => new(_users, _hasher, _jwtGenerator);
+    private LoginUserHandler LoginHandler() => new(_users, _hasher, _jwtGenerator, _unitOfWork, _auditScope);
 
     private sealed class RecordingJwtTokenGenerator : IJwtTokenGenerator
     {

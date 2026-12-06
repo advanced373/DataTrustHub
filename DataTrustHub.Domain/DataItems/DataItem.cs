@@ -1,11 +1,14 @@
 using DataTrustHub.Domain.Clearances;
+using DataTrustHub.Domain.Memberships;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.SharedKernel;
 
 namespace DataTrustHub.Domain.DataItems;
 
-// A stored file. Personal items have no policy and only their owner reads them; classified items
-// belong to a policy and a level, and are read only by holders of a clearance on that policy at or
-// above the level. The owner has no special right on a classified item (ADR-0014, D3'). The SQL form
+// A stored file. Personal items have no policy and are read by their owner and by the holders of an
+// active share of them; classified items belong to a policy and a level, and are read only by holders of
+// a clearance on that policy at or above the level. The owner has no special right on a classified item,
+// and a share gives none either (ADR-0014, ADR-0015, D3''). The SQL form
 // of the read rule lives in the read side; a test keeps both forms in line (ADR-0012). The delete rule
 // (D5') also has an SQL form in the read side, for the list's "can delete" flag.
 public sealed class DataItem
@@ -76,11 +79,16 @@ public sealed class DataItem
             Guid.NewGuid(), name, size, content, ownerUserId, level.Name, policyId, level.Priority, isDeleted: false));
     }
 
-    // A personal item is read by its owner only; a classified one through a clearance only, owner included
-    public bool IsReadableBy(Guid userId, IEnumerable<Clearance> userClearances)
+    // A personal item is read by its owner and by the recipient of a share of it that is active at now (UTC);
+    // a classified one through a clearance only, owner and share recipients included (D3'')
+    public bool IsReadableBy(
+        Guid userId,
+        IEnumerable<Clearance> userClearances,
+        IEnumerable<Share> userShares,
+        DateTime now)
     {
         if (IsDeleted) return false;
-        if (PolicyId is not Guid policyId) return OwnerUserId == userId;
+        if (PolicyId is not Guid policyId) return OwnerUserId == userId || IsSharedWith(userId, userShares, now);
 
         return userClearances.Any(c => c.UserId == userId && c.Allows(policyId, ClassificationPriority!.Value));
     }
@@ -94,6 +102,10 @@ public sealed class DataItem
         return Result.Success();
     }
 
+    // Invariant S5 for this item: a share of it, to this user, active at now
+    private bool IsSharedWith(Guid userId, IEnumerable<Share> userShares, DateTime now) =>
+        userShares.Any(share => share.DataItemId == Id && share.RecipientUserId == userId && share.IsActiveAt(now));
+
     // A personal item is deleted by its owner only. A classified item belongs to its organization: its
     // owner deletes it while a member there (any role), and an organization admin there deletes it even
     // without being able to read it. With no organization left (policy gone), only its owner may
@@ -103,5 +115,16 @@ public sealed class DataItem
         if (!IsClassified || !requesterRights.ItsOrganizationExists) return isOwner;
 
         return (isOwner && requesterRights.IsMemberOfItsOrganization) || requesterRights.IsOrgAdminOfItsOrganization;
+    }
+
+    // Invariant S1: only the owner shares the item or revokes its shares, never once it is deleted. A classified
+    // item belongs to its organization (its policy's organization): its owner shares it only while a member there
+    // (any role). requesterMembership is the requester's membership in that organization, or null when they are
+    // not a member or the policy no longer exists; it is not used for a personal item
+    public bool IsShareableBy(Guid requesterId, Membership? requesterMembership)
+    {
+        if (IsDeleted || requesterId != OwnerUserId) return false;
+
+        return !IsClassified || requesterMembership is not null;
     }
 }

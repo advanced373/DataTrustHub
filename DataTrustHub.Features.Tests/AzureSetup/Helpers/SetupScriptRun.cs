@@ -51,8 +51,16 @@ internal static class SetupScriptRun
         PropertyNameCaseInsensitive = true,
     };
 
+    // The values the fake gives what it creates: the managed identity's principal id and, for the email
+    // resources of #180, their resource ids, host name and sender domain
+    private const string FakeAzValues =
+        $"$fakePrincipalId = '{FakeAzure.ApiPrincipalId}'\n" +
+        $"$fakeIdPrefix = '{FakeAzure.ResourceIdPrefix}'\n" +
+        $"$fakeHostSuffix = '{FakeAzure.CommunicationHostSuffix}'\n" +
+        $"$fakeSenderDomain = '{FakeAzure.MailFromSenderDomain}'\n";
+
     // The stateful fake Azure CLI. It runs inside the script's PowerShell session, so it turns strict mode off.
-    private const string FakeAz = """
+    private const string FakeAz = FakeAzValues + """
         Set-StrictMode -Off
         $fakeArgs = @($args)
         $call = $fakeArgs -join ' '
@@ -73,6 +81,18 @@ internal static class SetupScriptRun
             return $app
         }
         function Write-Value($Value) { if ($Value) { [string] $Value } }
+        # Answers an az ... list --query "[?name=='<name>'].<property>" (a trailing [] lists every value)
+        function Write-Listed($Items, [string] $Query) {
+            if ($Query -notmatch "^\[\?name=='(?<name>[^']+)'\]\.(?<property>\w+)(\[\])?$") { Stop-Fake "Fake az: unexpected command: $call" 99 }
+            $name = $Matches['name']; $property = $Matches['property']
+            foreach ($item in @($Items)) { if ($item.name -eq $name) { foreach ($value in @($item.$property)) { Write-Value $value } } }
+            exit 0
+        }
+        function Get-Named($Items, [string] $Name) {
+            $found = @(@($Items) | Where-Object { $_.name -eq $Name })
+            if ($found.Count -eq 0) { Stop-Fake "Fake az: no resource $Name" 3 }
+            return $found[0]
+        }
 
         if (-not $state.signedIn) { Stop-Fake 'Please run az login.' }
         foreach ($pattern in @($state.failingReads)) { if ($call -match $pattern) { Stop-Fake 'Forbidden' } }
@@ -83,7 +103,7 @@ internal static class SetupScriptRun
             $query = Get-Flag '--query'
             # Like the real Azure CLI (#177): the plan id is under serverFarmId, appServicePlanId answers empty
             if ($query -eq 'appServicePlanId') { exit 0 }
-            $property = @{ 'identity.type' = 'identityType'; 'defaultHostName' = 'defaultHostName'; 'serverFarmId' = 'planId' }[$query]
+            $property = @{ 'identity.type' = 'identityType'; 'identity.principalId' = 'principalId'; 'defaultHostName' = 'defaultHostName'; 'serverFarmId' = 'planId' }[$query]
             if (-not $property) { Stop-Fake "Fake az: unexpected command: $call" 99 }
             Write-Value $app.$property; exit 0
         }
@@ -141,7 +161,7 @@ internal static class SetupScriptRun
         }
         if ($call -match '^webapp identity assign') {
             $app = Get-App (Get-Flag '--name')
-            if (-not (Test-Ignored 'identity')) { $app.identityType = 'SystemAssigned'; Save-State }
+            if (-not (Test-Ignored 'identity')) { $app.identityType = 'SystemAssigned'; $app.principalId = $fakePrincipalId; Save-State }
             exit 0
         }
         if ($call -match '^resource (show|update)') {
@@ -158,6 +178,49 @@ internal static class SetupScriptRun
         if ($call -match '^sql server firewall-rule create') {
             if (-not (Test-Ignored 'firewall')) { $state.firewallRules = @(@($state.firewallRules) + (Get-Flag '--name')); Save-State }
             exit 0
+        }
+        if ($call -match '^extension show') {
+            if (-not $state.communicationExtension) { Stop-Fake "The extension $(Get-Flag '--name') is not installed." }
+            Get-Flag '--name'; exit 0
+        }
+        if ($call -match '^communication email domain list') {
+            Write-Listed (Get-Named $state.emailServices (Get-Flag '--email-service-name')).domains (Get-Flag '--query')
+        }
+        if ($call -match '^communication email list') { Write-Listed $state.emailServices (Get-Flag '--query') }
+        if ($call -match '^communication list') { Write-Listed $state.communicationServices (Get-Flag '--query') }
+        if ($call -match '^communication email create') {
+            $name = Get-Flag '--name'
+            $state.emailServices = @(@($state.emailServices) + [pscustomobject] @{ name = $name; id = "${fakeIdPrefix}emailServices/$name"; domains = @() })
+            Save-State; exit 0
+        }
+        if ($call -match '^communication email domain create') {
+            $service = Get-Named $state.emailServices (Get-Flag '--email-service-name')
+            $name = Get-Flag '--domain-name'
+            $service.domains = @(@($service.domains) + [pscustomobject] @{ name = $name; id = "$($service.id)/domains/$name"; mailFromSenderDomain = $fakeSenderDomain })
+            Save-State; exit 0
+        }
+        if ($call -match '^communication create') {
+            $name = Get-Flag '--name'
+            $state.communicationServices = @(@($state.communicationServices) + [pscustomobject] @{
+                name = $name; id = "${fakeIdPrefix}communicationServices/$name"; hostName = "$name$fakeHostSuffix"; linkedDomains = @() })
+            Save-State; exit 0
+        }
+        if ($call -match '^communication update') {
+            $service = Get-Named $state.communicationServices (Get-Flag '--name')
+            $service.linkedDomains = @(Get-Flag '--linked-domains')
+            Save-State; exit 0
+        }
+        if ($call -match '^role assignment list') {
+            if ((Get-Flag '--query') -ne '[].principalId') { Stop-Fake "Fake az: unexpected command: $call" 99 }
+            foreach ($assignment in @($state.roleAssignments)) {
+                if (($assignment.scope -eq (Get-Flag '--scope')) -and ($assignment.role -eq (Get-Flag '--role'))) { $assignment.principalId }
+            }
+            exit 0
+        }
+        if ($call -match '^role assignment create') {
+            $state.roleAssignments = @(@($state.roleAssignments) + [pscustomobject] @{
+                principalId = (Get-Flag '--assignee-object-id'); role = (Get-Flag '--role'); scope = (Get-Flag '--scope') })
+            Save-State; exit 0
         }
         Stop-Fake "Fake az: unexpected command: $call" 99
         """;

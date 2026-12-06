@@ -65,7 +65,9 @@ internal static class ApiRequest
             .OfType<string>()
             .ToArray();
 
-        return ApiResult<T>.Failure(message, details);
+        return response.StatusCode == HttpStatusCode.NotFound
+            ? ApiResult<T>.NotFound(message, details)
+            : ApiResult<T>.Failure(message, details);
     }
 
     private static async Task<ApiResult<T>> ReadValueAsync<T>(

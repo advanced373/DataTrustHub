@@ -21,7 +21,7 @@ reference each other **by id only**.
 |---|---|
 | `Id` | |
 | `Email` | Used to log in. Unique. Always the normalized form of an `EmailAddress` (U7) |
-| `HashedPassword` | Never the plain password (`IPasswordHasher`) |
+| `HashedPassword` | Never the plain password: a salted, slow hash (`IPasswordHasher`, U8) |
 | `Role` | `User` or `Admin` (`UserRoles`) |
 
 **Factory methods:**
@@ -33,6 +33,8 @@ Both store the normalized address (U7). Rehydration keeps the stored email as it
 **Behaviour:**
 - `PromoteToAdmin()` returns `false` if the user was already an admin.
 - `CheckCanBeDeletedBy(requesterId)`.
+- `ReplacePasswordHash(hashedPassword)` replaces the stored password hash after a re-hash on sign-in (U8);
+  an empty hash throws `ArgumentException` (a programming error).
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
@@ -40,9 +42,10 @@ Both store the normalized address (U7). Rehydration keeps the stored email as it
 | U2 | An email is at most 256 characters, counted on the trimmed address; a password is at least 8 | Validator: `RegisterUser`, `CreateAccount` |
 | U3 | A user cannot delete their own account, so an admin cannot lock everyone out | Entity: `CheckCanBeDeletedBy` → `Account.CannotDeleteOwnAccount` |
 | U4 | Login gives the same error for an unknown email and a wrong password, so it does not reveal which emails exist | Use case: `LoginUser` → `User.InvalidCredentials` |
-| U5′ | Deleting a user also removes their clearances and memberships and soft-deletes their personal data items, all in one transaction. Their classified data items are not touched: they stay with their organization, whose organization admins can delete them (ADR-0014) | Use case: `DeleteAccount` |
+| U5′ | Deleting a user also removes their clearances, their memberships and every share where they are the recipient or the one who shared, and soft-deletes their personal data items, all in one transaction (ADR-0014, ADR-0015). Their classified data items are not touched: they stay with their organization, whose organization admins can delete them (ADR-0014) | Use case: `DeleteAccount` |
 | U6 | Startup makes sure the configured admin exists, and promotes that user if needed | Use case: `AdminSeeder` |
 | U7 | An email address is normalized: surrounding whitespace trimmed and the whole address lower-cased with the invariant culture, so `" Ion@Firma.RO "` and `"ion@firma.ro"` are the same address and the same account. The normalized form is what is stored, compared, put in the token and returned. Surrounding whitespace alone does not make a request invalid | Value object: `EmailAddress`, used by `User.Register`, `User.CreateAdmin`, `IUserRepository.GetByEmailAsync` / `EmailExistsAsync`, `FindUserByEmail` and the email validators. The migration `NormalizeUserEmails` normalized the emails stored before; it fails, changing nothing, if two users would share an address |
+| U8 | A password is stored only as a salted, slow hash (PBKDF2, ASP.NET Core Identity's V3 format, which carries its own parameters). A stored hash in an older format (the unsalted SHA-256 of before) or weaker than configured still signs the user in, and is replaced by a current hash in that same sign-in, saved once. A wrong password changes nothing. An unknown email costs the same hashing work as a real check, so the response time does not reveal it (U4, ADR-0025) | Port: `IPasswordHasher` (`PasswordVerificationResult.SuccessRehashNeeded`), adapter `PasswordHasher`. Entity: `ReplacePasswordHash`. Use case: `LoginUser` |
 
 ### Value object: EmailAddress
 
@@ -70,6 +73,13 @@ comes from code (`TimeProvider`), so a time that is not UTC throws.
 `Approve(now, lifetime)` returns the new `User` (R5), or `RegistrationRequest.NotFound` when the request has
 expired.
 
+**Registration notification:** after the single save of an approval or a rejection, the use case emails the
+applicant through the port `IRegistrationNotifier` (`NotifyApprovedAsync`, `NotifyRejectedAsync`), adapter
+`AcsRegistrationNotifier` (Azure Communication Services Email, the API's managed identity, ADR-0027). A refused
+or failed approve or reject sends nothing. Sending is best effort: a failed, throttled or timed-out send (10 s) is
+logged as a warning without the email address, never retried, and never changes the outcome or the answer.
+Without `Email:Endpoint` or `Email:SenderAddress` the notifier sends nothing and the startup log says so.
+
 The limits come from the `Registration` settings: `PendingRequestLifetimeDays` (default 14),
 `PermitsPerHourPerIp` (default 5) and `MaxPendingRequests` (default 100), each at least 1.
 
@@ -95,7 +105,7 @@ The limits come from the `Registration` settings: `PendingRequestLifetimeDays` (
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
-| O1 | Organization names are unique | Use case: `CreateOrganization` (`NameExistsAsync`) → `Organization.NameAlreadyInUse` (409). Database: unique index on `Name` (`nvarchar(256)`); when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreateOrganization` answers `Organization.NameAlreadyInUse` too |
+| O1 | Organization names are unique | Use cases: `CreateOrganization` (`NameExistsAsync`) and `RenameOrganization` (`NameExistsForOtherAsync`, which looks only at the other organizations) → `Organization.NameAlreadyInUse` (409); renaming an organization to its current name, or to a new letter case or spacing of it, is not a conflict. Database: unique index on `Name` (`nvarchar(256)`); when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreateOrganization` and `RenameOrganization` answer `Organization.NameAlreadyInUse` too |
 | O2 | An organization that still has policies cannot be deleted | Use case: `DeleteOrganization` (`AnyInOrganizationAsync`) |
 | O3 | Deleting an organization also removes its memberships, in the same transaction | Use case: `DeleteOrganization` (`ListForOrganizationAsync`) |
 
@@ -115,9 +125,9 @@ The limits come from the `Registration` settings: `PendingRequestLifetimeDays` (
 | # | Invariant / rule | Enforced in |
 |---|---|---|
 | P1 | A policy belongs to an existing organization | Use case: `CreatePolicy`. The organization comes from the route, and the caller must be an organization admin there (C6); deleting an organization ends its memberships (O3), so that check also proves the organization exists (`Organization.NotFound` otherwise) |
-| P2 | Policy names are unique within an organization | Use case: `CreatePolicy` (`NameExistsInOrganizationAsync`) → `Policy.NameAlreadyInUse` (409). Database: unique index on (`OrganizationId`, `Name`), `Name` `nvarchar(256)`; when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreatePolicy` answers `Policy.NameAlreadyInUse` too |
+| P2 | Policy names are unique within an organization | Use cases: `CreatePolicy` (`NameExistsInOrganizationAsync`) and `RenamePolicy` (`NameExistsForOtherInOrganizationAsync`, which looks only at the organization's other policies) → `Policy.NameAlreadyInUse` (409); renaming a policy to its current name, or to a new letter case or spacing of it, is not a conflict. Database: unique index on (`OrganizationId`, `Name`), `Name` `nvarchar(256)`; when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreatePolicy` and `RenamePolicy` answer `Policy.NameAlreadyInUse` too |
 | P3 | A policy on which clearances are still granted cannot be deleted | Use case: `DeletePolicy` (`AnyForPolicyAsync`) → `Policy.HasClearances` (409) |
-| C6 (policies) | Only an organization admin of X creates, lists, reads and deletes X's policies. The platform admin does not manage policies (ADR-0014) | Use case + authorization: `CreatePolicy`, `ListPolicies`, `GetPolicy`, `DeletePolicy` on `/organizations/{organizationId}/policies`, checked first (`IsOrgAdminAsync`) → `Organization.NotFound` (404) for anyone else, the platform admin included. A policy of another organization answers `Policy.NotFound` (404), so it is not revealed. For clearances, see C6 (clearances) |
+| C6 (policies) | Only an organization admin of X creates, lists, reads, renames and deletes X's policies. The platform admin does not manage policies (ADR-0014) | Use case + authorization: `CreatePolicy`, `ListPolicies`, `GetPolicy`, `RenamePolicy`, `DeletePolicy` on `/organizations/{organizationId}/policies`, checked first (`IsOrgAdminAsync`) → `Organization.NotFound` (404) for anyone else, the platform admin included. A policy of another organization answers `Policy.NotFound` (404), so it is not revealed. For clearances, see C6 (clearances) |
 
 ## Clearance
 
@@ -141,11 +151,11 @@ level's priority is at least `priority`.
 | C1 | A clearance covers its own level and every lower level, on its policy only | Entity: `Allows` |
 | C2 | A clearance references an existing user and an existing policy of the organization | Use case: `CreateClearance` (`IPolicyRepository.GetByIdAsync` and the policy's `OrganizationId`, `IUserRepository.ExistsAsync`) → `Clearance.PolicyNotFound` (404, also for a policy of another organization, so it is not revealed), `Clearance.UserNotFound` (404) |
 | C3 | A user holds at most one clearance per policy | Use case: `CreateClearance` (`IClearanceRepository.ExistsAsync`) → `Clearance.AlreadyGranted` (409). Database: unique index on (`UserId`, `PolicyId`); when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreateClearance` answers `Clearance.AlreadyGranted` too |
-| C4 | A level's priority is never negative | Validator: `CreateClearance` |
+| C4 | A level's priority is never negative | Validator: `CreateClearance`, `UpdateClearance` |
 | C5 | A clearance on a policy of organization X is granted only to a user with a membership in X: a member, a guest or an organization admin (ADR-0014) | Use case: `CreateClearance` (`IMembershipRepository.ExistsAsync`) → `Clearance.UserNotMember` (409) |
-| C6 (clearances) | Only an organization admin of X grants, lists, reads and revokes clearances on X's policies. The platform admin does not manage clearances (ADR-0014) | Use case + authorization: `CreateClearance`, `ListClearances`, `GetClearance`, `DeleteClearance` on `/organizations/{organizationId}/clearances`, checked first (`IsOrgAdminAsync`) → `Organization.NotFound` (404) for anyone else, the platform admin included. A clearance on a policy of another organization answers `Clearance.NotFound` (404), and the list shows only clearances on the organization's policies, so neither is revealed |
+| C6 (clearances) | Only an organization admin of X grants, lists, reads, changes and revokes clearances on X's policies. The platform admin does not manage clearances (ADR-0014) | Use case + authorization: `CreateClearance`, `ListClearances`, `GetClearance`, `UpdateClearance`, `DeleteClearance` on `/organizations/{organizationId}/clearances`, checked first (`IsOrgAdminAsync`) → `Organization.NotFound` (404) for anyone else, the platform admin included. A clearance on a policy of another organization answers `Clearance.NotFound` (404), and the list shows only clearances on the organization's policies, so neither is revealed |
 | C7 | Ending a membership in an organization revokes every clearance of that user on the organization's policies, in the same transaction; clearances on other organizations' policies stay (ADR-0014) | Use case: `RemoveMember`, `LeaveOrganization` (`ClearanceRevocation`, through `IPolicyRepository.ListIdsInOrganizationAsync`); `DeleteAccount` removes all the user's clearances |
-| C8 | An organization admin cannot grant a clearance to themselves (four-eyes); another organization admin of the same organization must grant it. Revoking one's own clearance is allowed, because it only removes access (ADR-0014) | Use case: `CreateClearance` (the user is the caller) → `Clearance.CannotGrantSelf` (409) |
+| C8 | An organization admin cannot grant a clearance to themselves (four-eyes); another organization admin of the same organization must grant it. Nor can they change their own clearance, because raising one's own level is the same as granting oneself access (ADR-0029). Revoking one's own clearance is allowed, because it only removes access (ADR-0014) | Use case: `CreateClearance` (the user is the caller) → `Clearance.CannotGrantSelf` (409); `UpdateClearance` (the clearance's user is the caller) → `Clearance.CannotChangeOwn` (409) |
 
 **Grant a clearance** (`CreateClearance`, an organization admin of the organization) checks, in this
 order: the caller is an organization admin there (C6, `Organization.NotFound`), the policy exists and
@@ -158,6 +168,14 @@ must grant it; so an organization with a single organization admin cannot clear 
 **Revoke a clearance** (`DeleteClearance`, an organization admin of the organization) removes a
 clearance on one of the organization's policies; the classification level stays, because other
 clearances may share it.
+
+**Change a clearance** (`UpdateClearance`, an organization admin of the organization) gives a clearance
+on one of the organization's policies a new name and classification level. It checks, in this order: the
+caller is an organization admin there (C6, `Organization.NotFound`), the clearance exists on a policy of
+the organization (C6, `Clearance.NotFound`), and its user is not the caller (C8,
+`Clearance.CannotChangeOwn`). The user and the policy never change: to move a clearance, revoke it and
+grant a new one (ADR-0029). A stored level with the same name and priority is reused, and the old level
+stays for the other clearances that share it. The new level applies to data access right away (C1).
 
 ### Value object: ClassificationLevel
 
@@ -257,30 +275,92 @@ name.
 - `IsReadableBy(userId, userClearances)`
 - `MarkDeleted(requesterId, requesterRights)`. `DeletionRights` carries what the item cannot know: whether its
   organization still exists, and whether the requester is a member or an organization admin there
+- `IsShareableBy(requesterId, requesterMembership)` (S1): only the owner of an item that is not deleted shares it
+  or revokes its shares; for a classified item, only while a member (any role) of its organization. The use case
+  passes the requester's membership there, or null when they are not a member or the policy no longer exists
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
 | D1 | A data item is either personal (no policy, no level) or classified (policy and a standard level together). A partial or unknown classification is rejected, never downgraded to personal | Entity: the two factory methods. Use case: `AddDataItem` (`DataItem.IncompleteClassification`, `DataItem.UnknownClassificationLevel`), and Validator. Database: check constraint `CK_DataItems_Classification` (`PolicyId` and `ClassificationPriority` both empty or both set, soft-deleted rows included); the factories make it unreachable from the use cases, so a violation is not mapped to a domain error |
 | D2 | An owner may classify only under a policy they hold a clearance on, and at most at that clearance's level | Entity: `CreateClassified` → `DataItem.NotCleared` (400) |
-| D3′ | **Read rule:** a classified item is readable only by a holder of a clearance on its policy at or above its level; its owner has no special right on it. A personal item is readable only by its owner. A deleted item is readable by no one (ADR-0014) | Entity: `IsReadableBy`. Its SQL form is `DataAccess.VisibleTo`, used by list and download. `ReadRuleEquivalenceTests` proves both forms agree (#99) |
-| D4 | **Need-to-know:** admins have no bypass. An unreadable item answers 404 (`DataItem.NotFound`), so its existence is not revealed | Entity (D3′) and use cases `GetDataItem`, `ListDataItems` |
-| D5′ | **Delete rule:** a personal item is deleted by its owner only. A classified item belongs to its organization (its policy's organization): it is deleted by its owner while they are a member of that organization (any role), or by an organization admin of that organization, even one who cannot read it. A classified item whose policy no longer exists is deleted by its owner only. Anyone else, or deleting twice, gets 404, so the item's existence is not revealed (ADR-0014) | Entity: `MarkDeleted`. Use case: `DeleteDataItem` gathers the requester's rights (`IPolicyRepository`, `IMembershipRepository`). Its SQL form is `DataAccess.DeletableBy`, used for the `canDelete` flag of list and download |
+| D3″ | **Read rule:** a classified item is readable only by a holder of a clearance on its policy at or above its level; its owner has no special right on it, and a share of it gives none either. A personal item is readable by its owner and by the recipient of an active share of it. A deleted item is readable by no one (ADR-0014, ADR-0015) | Entity: `IsReadableBy`, given the user's clearances and shares and the current time. Its SQL form is `DataAccess.VisibleTo` (Infrastructure, `Persistance/ReadModels`), used by the read side `IDataItemQueries` for list and download and by `IShareQueries` for *Shared with me*. `ReadRuleEquivalenceTests` proves both forms agree (#99) |
+| D4 | **Need-to-know:** admins have no bypass. An unreadable item answers 404 (`DataItem.NotFound`), so its existence is not revealed | Entity (D3″) and use cases `GetDataItem`, `ListDataItems` |
+| D5′ | **Delete rule:** a personal item is deleted by its owner only. A classified item belongs to its organization (its policy's organization): it is deleted by its owner while they are a member of that organization (any role), or by an organization admin of that organization, even one who cannot read it. A classified item whose policy no longer exists is deleted by its owner only. Anyone else, or deleting twice, gets 404, so the item's existence is not revealed (ADR-0014) | Entity: `MarkDeleted`. Use case: `DeleteDataItem` gathers the requester's rights (`IPolicyRepository`, `IMembershipRepository`). Its SQL form is `DataAccess.DeletableBy` (Infrastructure, `Persistance/ReadModels`), used by `IDataItemQueries` for the `canDelete` flag of list and download |
 | D6 | A file is required and is at most 100 MB. Its name is at most 512 characters | Use case: `AddDataItem` (`DataItem.NoFileProvided`, `DataItem.FileTooLarge`), and Validator |
 | D7 | The owner must be an existing user | Use case: `AddDataItem` (`DataItem.UserNotFound`) |
+
+## Share
+
+*Context: Data Management.* Read access to one data item for one recipient, given by the item's owner
+(ADR-0015, #3). Source: `Domain/Shares/Share.cs`.
+
+It is its own aggregate, not part of `DataItem`: a share is created and revoked on its own, and the
+*Shared with me* list is read per recipient. It references the data item and the users by id.
+
+| Attribute | Notes |
+|---|---|
+| `Id` | |
+| `DataItemId` | The shared data item (by id) |
+| `RecipientUserId` | The user the item is shared with (by id) |
+| `SharedByUserId` | The user who shared it, the item's owner (by id) |
+| `SharedAt` | When it was shared, in UTC |
+| `ExpiresAt` | Optional expiry date, in UTC; after it the share is ignored |
+| `RevokedAt` | When it was revoked, in UTC; empty while it is not revoked |
+
+**Factory method:** `Create(dataItemId, recipientUserId, sharedByUserId, sharedAt, expiresAt)` returns a
+`Result`: an expiry date that is not later than `sharedAt` gives `Share.ExpiryNotAfterSharedAt` (400, S4).
+
+**Behaviour:**
+- `IsActiveAt(now)` is true when the share is not revoked and has no expiry date or one later than `now`
+  (S5).
+- `Revoke(revokedAt)` sets `RevokedAt`. A share already revoked answers `Share.NotFound`, as if it did not
+  exist, and keeps its first revocation time.
+
+**Use cases:** `ShareDataItem` (`POST /data/{id}/shares` with `{ recipientEmail, expiresAt? }`, 201 with
+`{ shareId }`) names the recipient by email and is rate limited by the `UserLookup` policy; `RevokeShare`
+(`DELETE /data/{id}/shares/{shareId}`, 204). Both are audited with the data item as target and, for a
+classified item, the organization of its policy (ADR-0016, ADR-0031). Two queries, not audited, read
+through `IShareQueries`: `ListSharedWithMe` (`GET /data/shared-with-me`, the caller's active received shares
+of items the read rule lets them read) and `ListDataItemShares` (`GET /data/{id}/shares`, the active shares
+of one item, for whoever may revoke them: S1).
+
+The repository `IShareRepository` also covers what the use cases need beyond one share:
+`HasActiveAsync(dataItemId, recipientUserId, now)` for S3, `RevokeAllForDataItemAsync` when an item is
+deleted, and `RemoveAllForUserAsync` (the user as recipient or as the one who shared) for account deletion.
+Every change is saved through `IUnitOfWork`.
+
+**Cascades** (ADR-0015), each in the same save as the deletion that causes it:
+- `DeleteDataItem` revokes every share of the deleted item at the moment of deletion
+  (`RevokeAllForDataItemAsync`); a share already revoked keeps its earlier revocation time, and shares of
+  other items are not touched. A refused delete revokes nothing.
+- `DeleteAccount` removes every share where the user is the recipient or the one who shared
+  (`RemoveAllForUserAsync`); other users' shares stay. A refused account deletion removes nothing.
+
+| # | Invariant / rule | Enforced in |
+|---|---|---|
+| S1 | Only the owner shares or revokes. For a classified item, only while a member of its organization. A deleted item is neither shared nor are its shares revoked | Entity: `DataItem.IsShareableBy`. Use case: `ShareDataItem`, `RevokeShare` and the query `ListDataItemShares` gather the requester's membership in the item's organization (`IPolicyRepository`, `IMembershipRepository`). Anyone else gets 404: `DataItem.NotFound` on share and on listing an item's shares, `Share.NotFound` on revoke, as for a missing item or share, a share of another item, or a share already revoked |
+| S2 | A classified item is shared only with a recipient whose clearance allows reading it | Use case: `ShareDataItem`, through `Clearance.Allows` → `Share.InvalidRecipient` (400). An unknown email and the owner's own email get the same answer, so it never says why (ADR-0031) |
+| S3 | At most one active share per data item and recipient | Use case: `ShareDataItem`, through `IShareRepository.HasActiveAsync` → `Share.AlreadyShared` (409). A revoked or expired earlier share does not count |
+| S4 | An expiry date, if given, is later than the moment of sharing | Entity: `Create` → `Share.ExpiryNotAfterSharedAt` (400) |
+| S5 | A share is active if it is not revoked, not expired, and its data item is not deleted | Entity: `IsActiveAt` (revocation and expiry); `IShareRepository.HasActiveAsync` applies the same comparison in the database. The deleted item is checked by the read rule (D3″) |
+
+Database: table `Shares`, indexed on `RecipientUserId` (*Shared with me*) and on (`DataItemId`,
+`RecipientUserId`) (S3). A foreign key to `DataItems`; none to `Users`, as for `DataItem.OwnerUserId`, so a
+share never blocks an account deletion.
 
 ## AuditRecord
 
 *Cross-cutting: the audit trail (ADR-0016).* One entry of the audit trail: who did what, on which
 target, in which organization, with which outcome. Source: `Domain/Auditing/AuditRecord.cs`. It is not
 changed by any use case; it is only appended through the `IAuditLog` port, and read by the two audit
-trail queries (A9).
+trail queries (A9) through the read-side port `IAuditRecordQueries`, which has no write method.
 
 | Attribute | Notes |
 |---|---|
 | `Id` | |
 | `OccurredAt` | When the command or access completed, in UTC |
-| `ActorUserId` | The user who did it (by id); empty for an anonymous action (register, log in) |
-| `Action` | The command name without the `Command` suffix, e.g. `DeleteDataItem`, or the access name `DataItem.Download` |
+| `ActorUserId` | The user who did it (by id); empty for an anonymous action (register, a rejected log in) |
+| `Action` | The command name without the `Command` suffix, e.g. `DeleteDataItem`, or the access name `DataItem.Download`; at most 128 characters (`AuditRecord.ActionMaxLength`) |
 | `TargetType`, `TargetId` | What the action was on, e.g. `DataItem` and its id; both set or both empty |
 | `OrganizationId` | The organization the action ran in, when there is one (by id) |
 | `Outcome` | An `AuditOutcome`: `Succeeded`, `Rejected`, `Denied` or `Failed`, stored by name |
@@ -292,7 +372,7 @@ outcome, errorCode)`. Its arguments come from code, not from user input, so a br
 | # | Invariant / rule | Enforced in |
 |---|---|---|
 | A1 | An audit record has an action, a UTC time, a target type and target id together or neither, and an error code only when the outcome is not `Succeeded` | Entity: `Create` |
-| A2 | It holds nothing else: never a command's payload, file content, emails, passwords, hashes or tokens. Login and register are recorded anonymous, with the outcome only | Entity (no such attributes) and `AuditCommandDecorator` |
+| A2 | It holds nothing else: never a command's payload, file content, emails, passwords, hashes or tokens. Register and a rejected sign-in are recorded anonymous, with the outcome only; a successful sign-in is recorded with the signed-in user as actor, still with no email | Entity (no such attributes), `AuditCommandDecorator`, and `LoginUserHandler` through `AuditScope.SetActor` |
 | A3 | **Append-only:** no use case updates or deletes an audit record | Port: `IAuditLog` has `AppendAsync` only |
 | A4 | Every command leaves a record, also when validation or a domain rule rejects it, or when it throws; queries are not audited by a decorator (data access: A7) | `AuditCommandDecorator`, the outermost decorator of every command handler. An exception is recorded as `Failed` and rethrown unchanged; a failed audit write is logged and does not change the command's answer |
 | A5 | The trail survives a failed command: the record is saved on its own, after the command, never in the command's unit of work | Adapter: `AuditLog` writes through its own short-lived `DContext` |
@@ -314,12 +394,12 @@ These are findings, not decisions. Each one needs an issue before it changes.
 - **Clearance levels are free-form** (C4): any name, and any priority from 0 upwards. Data items,
   however, use only the standard levels. Should a clearance accept only `ClassificationLevel.Standard`?
 - **Deleting a policy ignores its data items** (P3 checks clearances only). Classified items under a
-  deleted policy become readable by no one, because no clearance on that policy remains (D3′). They
+  deleted policy become readable by no one, because no clearance on that policy remains (D3″). They
   have no organization any more, so no organization admin can delete them and membership cannot be
   checked: only their owner can delete them (D5′), by id through the API, since no page lists them.
 - **An organization admin without a clearance cannot see what they may delete** (D5′). They can delete
   a classified item of their organization only by its id through the API: the WebApp lists readable
-  items only (D3′), because the names of unreadable items can be sensitive.
+  items only (D3″), because the names of unreadable items can be sensitive.
 - **Two error codes for one rule** (U1): `User.EmailAlreadyInUse` on register and
   `Account.EmailAlreadyInUse` on admin create.
 - **M2 is checked, not locked:** the last-organization-admin rule is checked in the use case

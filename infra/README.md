@@ -5,14 +5,17 @@ resources were created by hand in the portal. This folder is the record of what 
 the scripts the owner runs once to finish the setup. There is no Bicep and no Key Vault
 ([ADR-0021](../docs/architecture/adr/0021-production-only-scripted-azure-setup.md)), and CD never
 touches the infrastructure: the release workflow (#102) only applies migrations and deploys code.
+The only resources the setup script creates itself are the email resources of
+[ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md) (#180).
 
 **Changes made in the portal must be written back here by hand.** This page and the scripts are
 the only record: the infrastructure is not reproducible from code.
 
 ## Resources
 
-All in resource group `DataTrustHub`, region **Poland Central**. The names are the defaults of the
-scripts' parameters.
+All in resource group `DataTrustHub`, region **Poland Central**, except the two Communication
+Services resources, which are global resources with their data stored in **Europe**. The names are
+the defaults of the scripts' parameters.
 
 | Resource | Name | Tier and key settings |
 |---|---|---|
@@ -22,9 +25,13 @@ scripts' parameters.
 | Azure SQL server | `datatrusthub` | Microsoft Entra-only authentication (no SQL logins), the owner's account as Entra admin. After the setup: one firewall rule, `AllowAllWindowsAzureIps` (`0.0.0.0`–`0.0.0.0`), which lets Azure services in |
 | Azure SQL database | `datatrusthub` | Serverless `GP_S_Gen5`, on the Azure SQL free offer, auto-pause when idle |
 | Application Insights | `DataTrustHub` | Connected to both web apps through their app settings (below); its smart detection action group is created with it |
+| Email Communication Services | `datatrusthub-email` | Created by the setup script. Location `global`, data location Europe. Holds one domain, `AzureManagedDomain`: an Azure-managed domain (a `DoNotReply` sender on an Azure subdomain, no DNS work), see [Email sending limits](#email-sending-limits). Cost: cents a month, paid per email sent ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)) |
+| Communication Services | `datatrusthub-acs` | Created by the setup script. Location `global`, data location Europe, linked to the Azure-managed domain above. The API's managed identity holds the role **Communication and Email Service Owner** on it, so the API sends the registration emails with no secret ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)). No cost of its own beyond the emails |
 
 The web apps' host names have a random suffix. The scripts read them from Azure
-(`az webapp show --query defaultHostName`); they are never written in the repository.
+(`az webapp show --query defaultHostName`); they are never written in the repository. The same goes
+for the host name of the Communication Services resource and the sender domain of the Azure-managed
+domain.
 
 ### App settings
 
@@ -39,6 +46,9 @@ are not recorded here.
 | API | `Jwt__Secret` | random 48-byte key, base64 | setup script, generated only when missing |
 | API | `AdminSeed__Email`, `AdminSeed__Password` | the first platform admin (ADR-0006) | setup script, only with `-SeedAdmin`; removed by the owner after the first seed ([ADR-0022](../docs/architecture/adr/0022-seed-the-production-admin-once.md), see [Seeding the first admin](#6-seeding-the-first-admin)) |
 | API | `Registration__TrustedClientKey` | the client key: random 48-byte key, base64, the same value as the WebApp's `Api__ClientKey`. With it the API trusts the browser address the WebApp sends on register ([ADR-0026](../docs/architecture/adr/0026-registration-requests.md) §6) | setup script, generated with the WebApp's when either is missing, or with `-RotateClientKey` |
+| API | `Email__Endpoint` | `https://<hostName of the Communication Services resource>`: where the API sends the registration emails ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)); not a secret | setup script, read from Azure |
+| API | `Email__SenderAddress` | `DoNotReply@<mailFromSenderDomain of the Azure-managed domain>`; not a secret | setup script, read from Azure |
+| API | `Email__SignInUrl` | `https://<WebApp default host name>/Account/Login`: the sign-in link in the emails; not a secret | setup script, read from Azure |
 | WebApp | `Api__BaseUrl` | `https://<API default host name>` | setup script |
 | WebApp | `Api__ClientKey` | the client key, the same value as the API's `Registration__TrustedClientKey` | setup script, together with the API's |
 
@@ -46,7 +56,12 @@ are not recorded here.
 
 - [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli), signed in with `az login`,
   with the production subscription selected (`az account show`; change it with `az account set`).
-- Owner or Contributor on the resource group `DataTrustHub`.
+- The Azure CLI extension `communication`, for the email resources: `az extension add --name
+  communication`. The setup script checks for it: a real run stops before changing anything and says
+  how to add it; a dry run warns and lists it under "A real run would stop with an error".
+- Owner on the resource group `DataTrustHub`, or Contributor plus User Access Administrator:
+  Contributor alone is not enough since #180, because the script assigns a role to the API's
+  managed identity.
 - For the SQL script: the Microsoft Entra admin of the SQL server.
 - Windows PowerShell 5.1 or PowerShell 7.
 
@@ -77,7 +92,24 @@ powershell -ExecutionPolicy Bypass -File infra\setup.ps1
 
 The script shows the subscription and asks for confirmation (`-Force` skips it). Then it:
 
-1. enables a system-assigned managed identity on the API only;
+1. enables a system-assigned managed identity on the API only, then sets up what the API needs to
+   send the registration emails with Azure Communication Services
+   ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)),
+   each part only when it is not there yet:
+   - the Email Communication Services resource (`az communication email create`, location
+     `global`, data location Europe);
+   - its Azure-managed domain, `AzureManagedDomain` (`az communication email domain create
+     --domain-management AzureManaged`);
+   - the Communication Services resource (`az communication create`, location `global`, data
+     location Europe);
+   - the link from the Communication Services resource to that domain (`az communication update
+     --linked-domains`), only when it is not linked yet;
+   - the role **Communication and Email Service Owner** for the API's managed identity, scoped to
+     the Communication Services resource. The identity is given by its object id, so no Microsoft
+     Graph lookup is needed;
+
+   In a dry run, what does not exist yet is shown with placeholders such as
+   `<Communication Services resource id>`;
 2. sets the API's app settings, keeping every other setting:
    - the connection string, with managed identity authentication;
    - `Jwt__Secret`, a new random key, **only if it does not exist yet**. Re-running does not
@@ -89,6 +121,9 @@ The script shows the subscription and asks for confirmation (`-Force` skips it).
      for nor written, whether it is set or not, and existing values are kept (see
      [Seeding the first admin](#6-seeding-the-first-admin));
    - `Registration__TrustedClientKey`, the client key (see step 3);
+   - `Email__Endpoint`, `Email__SenderAddress` and `Email__SignInUrl`, built from the host name of
+     the Communication Services resource, the sender domain of the Azure-managed domain and the
+     WebApp's default host name, all read from Azure; each only when its value differs;
 3. sets the WebApp's `Api__BaseUrl` from the API's default host name, and its `Api__ClientKey`.
    The client key is one new random key written to both apps in the same run, the API's
    `Registration__TrustedClientKey` and the WebApp's `Api__ClientKey`, **only when either app
@@ -124,7 +159,7 @@ are passed to `az` in a temporary JSON file, deleted right after, so that no sec
 command line and `az.cmd` cannot mangle special characters in a password.
 
 Its parameters default to the resource names above: `-ResourceGroup`, `-ApiAppName`,
-`-WebAppName`, `-SqlServerName`, `-DatabaseName`.
+`-WebAppName`, `-SqlServerName`, `-DatabaseName`, `-EmailServiceName`, `-CommunicationServiceName`.
 
 ### 2. The SQL script, for the API user
 
@@ -261,7 +296,8 @@ same one again.
 ## Deliberately manual
 
 - Creating the resources: resource group, plan, web apps, SQL server, database, Application
-  Insights. They are created once, in the portal (ADR-0021 §3).
+  Insights. They are created once, in the portal (ADR-0021 §3). The email resources are the
+  exception: the setup script creates them (ADR-0027).
 - The deploy identity, its OIDC federated credential and the GitHub environment `production`
   with the owner as required reviewer (#102).
 - No firewall rule for the release workflow: the GitHub-hosted runners reach the SQL server
@@ -286,3 +322,12 @@ Because of them, the code has a `/health` endpoint that does not touch the datab
 connections that retry on transient errors (#146), and CD wakes the database with retries before
 migrating and retries its smoke check against `/health` (#102). Moving to paid tiers (for example B1, and SQL billing over the
 free limit) is due with the first real users.
+
+## Email sending limits
+
+The Azure-managed domain is meant for trying ACS out, not for volume: it allows only a few emails
+per minute and about ten an hour (Microsoft Q&A figures; see the ACS service limits). That is enough
+for the registration emails, a few sign-ups a day at most. A send over the limit is logged, not
+retried ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)):
+the approval or rejection stands, and an approved applicant can still sign in. If mail lands in spam
+or the volume outgrows the limits, a custom domain replaces the managed one without code changes.

@@ -1,0 +1,49 @@
+@using DataTrustHub.Controllers
+@using Microsoft.AspNetCore.Mvc.Rendering
+@model EditClearanceViewModel
+@{
+    ViewData["Title"] = "Change clearance";
+    var levels = ClassificationLevels.All.Select(level => new SelectListItem($"{level.Name} ({level.Priority})", level.Priority.ToString()));
+}
+
+<div class="row justify-content-center">
+    <div class="col-md-7 col-lg-6">
+        <div class="card shadow-sm">
+            <div class="card-body p-4">
+                <h1 class="h3 mb-1">Change clearance</h1>
+                <p class="text-muted mb-4">
+                    In @Model.OrganizationName. The new level applies to data access right away.
+                    The member and the policy cannot change: revoke the clearance and grant a new one instead.
+                    You cannot change your own clearance; another organization admin does.
+                </p>
+                <dl class="row mb-3">
+                    <dt class="col-sm-4">Member</dt>
+                    <dd class="col-sm-8">@Model.MemberEmail</dd>
+                    <dt class="col-sm-4">Policy</dt>
+                    <dd class="col-sm-8">@Model.PolicyName</dd>
+                </dl>
+                <form asp-action="@nameof(OrganizationClearancesController.Edit)" asp-route-organizationId="@Model.OrganizationId" asp-route-clearanceId="@Model.ClearanceId" method="post">
+                    <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
+                    <div class="form-floating mb-3">
+                        <select asp-for="LevelPriority" class="form-select" asp-items="levels">
+                            <option value="">Select a classification level</option>
+                        </select>
+                        <label asp-for="LevelPriority"></label>
+                        <span asp-validation-for="LevelPriority" class="text-danger"></span>
+                    </div>
+                    <div class="form-floating mb-3">
+                        <input asp-for="Name" class="form-control" autocomplete="off" placeholder="Name" />
+                        <label asp-for="Name"></label>
+                        <span asp-validation-for="Name" class="text-danger"></span>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Save</button>
+                    <a class="btn btn-link" asp-action="@nameof(OrganizationClearancesController.Index)" asp-route-organizationId="@Model.OrganizationId">Cancel</a>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

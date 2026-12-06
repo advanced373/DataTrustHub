@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DataTrustHub;
 
 internal static class Constants
@@ -30,6 +32,9 @@ internal static class ApiRoutes
     internal const string DataItems = "data";
     internal const string DataItemById = "data/{0}";
     internal const string ClassificationOptions = "data/classification-options";
+    internal const string DataItemShares = "data/{0}/shares";
+    internal const string DataItemShare = "data/{0}/shares/{1}";
+    internal const string SharedWithMe = "data/shared-with-me";
     internal const string AdminAccounts = "admin/accounts";
     internal const string AdminAccountById = "admin/accounts/{0}";
     internal const string AdminOrganizations = "admin/organizations";
@@ -81,10 +86,20 @@ internal static class AdminRoutes
     internal const string Audit = "Admin/Audit";
     internal const string RegistrationRequests = "Admin/RegistrationRequests";
     internal const string Create = "Create";
+    internal const string Edit = "{id:guid}/Edit";
     internal const string Delete = "{id:guid}/Delete";
     internal const string AppointAdmin = "{id:guid}/AppointAdmin";
     internal const string Approve = "{id:guid}/Approve";
     internal const string Reject = "{id:guid}/Reject";
+}
+
+// Attribute routes of the sharing pages, next to the data list under /Data
+internal static class ShareRoutes
+{
+    internal const string Root = "Data";
+    internal const string Share = "{id:guid}/Share";
+    internal const string Revoke = "{id:guid}/Shares/{shareId:guid}/Revoke";
+    internal const string SharedWithMe = "SharedWithMe";
 }
 
 // Attribute routes of the signed-in user's organization pages, under /Organizations
@@ -98,9 +113,11 @@ internal static class OrganizationRoutes
     internal const string RemoveMember = "{organizationId:guid}/Members/{userId:guid}/Remove";
     internal const string Policies = "{organizationId:guid}/Policies";
     internal const string CreatePolicy = "{organizationId:guid}/Policies/Create";
+    internal const string EditPolicy = "{organizationId:guid}/Policies/{policyId:guid}/Edit";
     internal const string DeletePolicy = "{organizationId:guid}/Policies/{policyId:guid}/Delete";
     internal const string Clearances = "{organizationId:guid}/Clearances";
     internal const string GrantClearance = "{organizationId:guid}/Clearances/Grant";
+    internal const string EditClearance = "{organizationId:guid}/Clearances/{clearanceId:guid}/Edit";
     internal const string RevokeClearance = "{organizationId:guid}/Clearances/{clearanceId:guid}/Revoke";
     internal const string Audit = "{organizationId:guid}/Audit";
 }
@@ -153,9 +170,12 @@ internal static class AuditActions
         "LeaveOrganization",
         "AppointOrganizationAdmin",
         "CreatePolicy",
+        "RenamePolicy",
         "DeletePolicy",
         "CreateClearance",
+        "UpdateClearance",
         "DeleteClearance",
+        "RenameOrganization",
         "DeleteOrganization",
         "AddDataItem",
         "DeleteDataItem",
@@ -166,6 +186,7 @@ internal static class AuditActions
     internal static readonly IReadOnlyList<string> TenantLevel =
     [
         "CreateOrganization",
+        "RenameOrganization",
         "DeleteOrganization",
         "AppointOrganizationAdmin",
         "CreateAccount",
@@ -216,11 +237,37 @@ internal static class AuditTrailDisplay
     internal const string DateInputFormat = "yyyy-MM-dd";
 }
 
+// Display rules of the sharing pages
+internal static class ShareDisplay
+{
+    // Times are shown in UTC, as the API returns them
+    internal const string TimeFormat = "yyyy-MM-dd HH:mm 'UTC'";
+
+    // The value format of a date input
+    internal const string DateInputFormat = "yyyy-MM-dd";
+
+    internal static string TimeOf(DateTime time) =>
+        time.ToUniversalTime().ToString(TimeFormat, CultureInfo.InvariantCulture);
+
+    // An expiry at 00:00 UTC is the end of the day before, the day the sharer chose
+    internal const string EndOfDayFormat = "'end of' yyyy-MM-dd '(UTC)'";
+
+    // A share without an expiry date never expires
+    internal static string ExpiryOf(DateTime? expiresAt) =>
+        expiresAt is null ? Messages.NeverExpires : ExpiryTimeOf(expiresAt.Value.ToUniversalTime());
+
+    private static string ExpiryTimeOf(DateTime expiresAt) =>
+        expiresAt.TimeOfDay == TimeSpan.Zero
+            ? expiresAt.AddDays(-1).ToString(EndOfDayFormat, CultureInfo.InvariantCulture)
+            : TimeOf(expiresAt);
+}
+
 internal static class ControllerNames
 {
     internal const string Account = "Account";
     internal const string Home = "Home";
     internal const string Data = "Data";
+    internal const string Shares = "Shares";
     internal const string Admin = "Admin";
     internal const string Users = "Users";
     internal const string RegistrationRequests = "RegistrationRequests";
@@ -260,6 +307,7 @@ internal static class Messages
     internal const string RegistrationRejected = "Registration of {0} rejected.";
     internal const string AccountDeleted = "Account deleted. Its clearances were removed and its data was deleted.";
     internal const string OrganizationCreated = "Organization \"{0}\" created.";
+    internal const string OrganizationRenamed = "Organization renamed to \"{0}\".";
     internal const string OrganizationDeleted = "Organization deleted.";
     internal const string OrganizationNotFound = "The organization was not found.";
     internal const string OrganizationAdminAppointed = "{0} was appointed organization admin.";
@@ -270,8 +318,10 @@ internal static class Messages
     internal const string MemberRoleChanged = "Role changed to {0}.";
     internal const string MemberRemoved = "Member removed. Their clearances in this organization were revoked.";
     internal const string PolicyCreated = "Policy \"{0}\" created.";
+    internal const string PolicyRenamed = "Policy renamed to \"{0}\".";
     internal const string PolicyDeleted = "Policy deleted.";
     internal const string ClearanceGranted = "Clearance granted to {0}.";
+    internal const string ClearanceChanged = "Clearance \"{0}\" changed.";
     internal const string ClearanceRevoked = "Clearance revoked.";
     internal const string DefaultClearanceName = "{0} on {1}";
     internal const string MemberRequired = "Select a member.";
@@ -284,4 +334,9 @@ internal static class Messages
     internal const string AuditTrailTruncated = "Showing the {0} most recent records; narrow the filters.";
     internal const string FileRequired = "Select a file to upload.";
     internal const string FileTooLarge = "The file exceeds the maximum size of 100 MB.";
+    internal const string FileNotFound = "The file was not found.";
+    internal const string FileShared = "File shared with {0}.";
+    internal const string ShareRevoked = "Share revoked.";
+    internal const string TooManyShareAttempts = "Too many attempts. Try again later.";
+    internal const string NeverExpires = "never";
 }

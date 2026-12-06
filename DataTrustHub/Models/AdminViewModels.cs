@@ -23,6 +23,16 @@ public sealed class CreateOrganizationViewModel
     public string Name { get; set; } = string.Empty;
 }
 
+// The platform admin renames an organization; the form opens with the current name
+public sealed class EditOrganizationViewModel
+{
+    [Required, StringLength(Constants.MaxNameLength)]
+    public string Name { get; set; } = string.Empty;
+
+    // Filled by the controller from the route, not posted back
+    public Guid OrganizationId { get; set; }
+}
+
 // The platform admin appoints an organization's first organization admin by their email address
 public sealed class AppointOrganizationAdminViewModel
 {

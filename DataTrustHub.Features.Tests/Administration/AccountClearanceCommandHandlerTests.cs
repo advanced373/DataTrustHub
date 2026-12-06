@@ -1,6 +1,7 @@
 using DataTrustHub.Domain.Clearances;
 using DataTrustHub.Domain.DataItems;
 using DataTrustHub.Domain.Memberships;
+using DataTrustHub.Domain.Shares;
 using DataTrustHub.Domain.Users;
 using DataTrustHub.Features.Administration.CreateAccount;
 using DataTrustHub.Features.Administration.CreateClearance;
@@ -33,10 +34,18 @@ public class AccountClearanceCommandHandlerTests
     private readonly FakeMembershipRepository _memberships = new();
     private readonly FakePasswordHasher _hasher = new();
     private readonly CountingUnitOfWork _unitOfWork = new();
+    private readonly FakeShareRepository _shares;
+
+    private static readonly DateTime SharedAt = new(2026, 11, 20, 9, 0, 0, DateTimeKind.Utc);
 
     // The clearance commands run for an organization admin of the organization (#95 step 3b, C6)
     private static readonly Guid OrganizationId = Guid.NewGuid();
     private readonly Guid _callerId = Guid.NewGuid();
+
+    public AccountClearanceCommandHandlerTests()
+    {
+        _shares = new FakeShareRepository(() => _unitOfWork.SaveChangesCalls);
+    }
 
     // --- CreateAccount ---
 
@@ -49,7 +58,7 @@ public class AccountClearanceCommandHandlerTests
         var added = Assert.Single(_users.Added);
         Assert.Equal((result.Value, NormalizedEmail, UserRoles.User), (added.Id, added.Email, added.Role));
         Assert.NotEqual(Password, added.HashedPassword);
-        Assert.True(_hasher.VerifyHashedPassword(added.HashedPassword, Password));
+        Assert.Equal(PasswordVerificationResult.Success, _hasher.VerifyHashedPassword(added.HashedPassword, Password));
         Assert.Equal(1, _unitOfWork.SaveChangesCalls);
     }
 
@@ -137,6 +146,40 @@ public class AccountClearanceCommandHandlerTests
         Assert.True(result.IsSuccess);
         Assert.Equal(lastOrgAdmin.Id, Assert.Single(_memberships.Removed).Id);
         Assert.Equal(1, _unitOfWork.SaveChangesCalls);
+    }
+
+    // AC4 of #3 step 2 (ADR-0015): the shares the user received and the shares they gave go in the same single
+    // save as the rest of the cascade; other users' shares stay
+    [Fact]
+    public async Task DeleteAccount_UserWithShares_RemovesSharesReceivedAndGivenInTheSameCommit()
+    {
+        var user = _users.Seed(Email);
+        var received = _shares.Seed(Guid.NewGuid(), user.Id, Guid.NewGuid(), SharedAt);
+        var given = _shares.Seed(Guid.NewGuid(), Guid.NewGuid(), user.Id, SharedAt);
+        var otherUsers = _shares.Seed(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), SharedAt);
+
+        var result = await DeleteAccountHandler().Handle(new DeleteAccountCommand(user.Id, Guid.NewGuid()), default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal((user.Id, 0), Assert.Single(_shares.RemoveAllForUserCalls));
+        Assert.Equal(new HashSet<Share> { received, given }, _shares.Removed.ToHashSet());
+        Assert.Equal(otherUsers, Assert.Single(_shares.Stored));
+        Assert.Equal(1, _unitOfWork.SaveChangesCalls);
+    }
+
+    // AC5 of #3 step 2: a refused account deletion removes no shares
+    [Fact]
+    public async Task DeleteAccount_OwnAccountWithShares_RemovesNoShares()
+    {
+        var admin = _users.Seed(Email);
+        _shares.Seed(Guid.NewGuid(), admin.Id, Guid.NewGuid(), SharedAt);
+        _shares.Seed(Guid.NewGuid(), Guid.NewGuid(), admin.Id, SharedAt);
+
+        var result = await DeleteAccountHandler().Handle(new DeleteAccountCommand(admin.Id, admin.Id), default);
+
+        Assert.Equal(AdminErrorCodes.AccountCannotDeleteOwnAccount, result.Error.Code);
+        Assert.Equal(2, _shares.Stored.Count);
+        AssertNothingStagedForAccountDelete();
     }
 
     [Fact]
@@ -297,6 +340,8 @@ public class AccountClearanceCommandHandlerTests
         Assert.Empty(_clearances.Removed);
         Assert.Empty(_dataItems.Updated);
         Assert.Empty(_memberships.Removed);
+        Assert.Empty(_shares.RemoveAllForUserCalls);
+        Assert.Empty(_shares.Removed);
         Assert.Equal(0, _unitOfWork.SaveChangesCalls);
     }
 
@@ -309,7 +354,7 @@ public class AccountClearanceCommandHandlerTests
 
     private CreateAccountHandler CreateAccountHandler() => new(_users, _hasher, _unitOfWork);
 
-    private DeleteAccountHandler DeleteAccountHandler() => new(_users, _clearances, _dataItems, _memberships, _unitOfWork);
+    private DeleteAccountHandler DeleteAccountHandler() => new(_users, _clearances, _dataItems, _memberships, _shares, _unitOfWork);
 
     private CreateClearanceHandler CreateClearanceHandler()
     {

@@ -36,6 +36,9 @@ public class SetupScriptRunTests
 
     private static readonly Regex PlannedCommand = new(@"^\s*az .*$", RegexOptions.Multiline);
 
+    // The commands of the email steps added by #180 (SetupScriptEmailTests), not part of the plan before #150
+    private static readonly Regex EmailStepCommand = new(@"^az (communication|role assignment) ");
+
     // AC6: the plan of every other step is unchanged
     [Fact]
     public void DryRun_SignedOut_PlansTheSameCommandsAsBefore()
@@ -43,7 +46,8 @@ public class SetupScriptRunTests
         var result = SetupScriptDryRun.Run(DryRunScenario.SignedOut, SetupScriptDryRun.WhatIfSwitch);
 
         Assert.True(result.ExitCode == 0, result.Output);
-        var planned = PlannedCommand.Matches(result.Output).Select(match => match.Value.Trim()).ToList();
+        var planned = PlannedCommand.Matches(result.Output).Select(match => match.Value.Trim())
+            .Where(command => !EmailStepCommand.IsMatch(command)).ToList();
         Assert.Equal(PlannedCommandsBefore150, planned);
     }
 
@@ -71,8 +75,10 @@ public class SetupScriptRunTests
         Assert.Empty(result.FinalState.FirewallRules);
     }
 
-    // AC6: no read back: a dry run with everything to change reads exactly what a dry run with nothing to
-    // change reads (every read decides a step; none checks a change)
+    // AC6: no read back: a dry run with everything to change reads nothing that a dry run with nothing to
+    // change does not read (every read decides a step; none checks a change). Since #180 it may read less:
+    // the domain of an email service, or the role assignments on a resource, are not read while the dry run
+    // only plans to create that resource.
     [Theory]
     [InlineData(FakeAzure.FreeTier)]
     [InlineData(FakeAzure.BasicTier)]
@@ -83,7 +89,10 @@ public class SetupScriptRunTests
 
         Assert.True(withChanges.ExitCode == 0, withChanges.Output);
         Assert.True(withoutChanges.ExitCode == 0, withoutChanges.Output);
-        Assert.Equal(withoutChanges.AzCalls, withChanges.AzCalls);
+        var extraReads = withChanges.AzCalls.GroupBy(call => call)
+            .Where(calls => calls.Count() > withoutChanges.AzCalls.Count(call => call == calls.Key))
+            .Select(calls => calls.Key);
+        Assert.Empty(extraReads);
     }
 
     // AC7: a configured environment, on either tier, has nothing to change

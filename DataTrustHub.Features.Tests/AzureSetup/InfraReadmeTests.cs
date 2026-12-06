@@ -10,6 +10,8 @@ namespace DataTrustHub.Features.Tests.AzureSetup;
 // delete), why, and how to recover. No secret or host name: see InfraFilesTests.
 // #150 AC8: the web app rows, the script's steps and the Free-tier limits say the health check is skipped on
 // the Free tier (ADR-0024) and applied once the plan moves to a paid tier; the "Known gap (#150)" is gone.
+// #180 AC6: the email resources (Azure-managed domain, data location Europe, cents a month per ADR-0027), the three
+// Email__* settings, the communication extension in the Prerequisites and the managed-domain sending limits.
 public class InfraReadmeTests
 {
     private const string InfraReadme = "infra/README.md";
@@ -36,6 +38,14 @@ public class InfraReadmeTests
     private const string FreeTierLimitsEnd = "No SLA";
     private const string HealthCheckStepStart = "5. ";
     private const string HealthCheckStepEnd = "6. ";
+
+    private const string Adr0027Link = "0027-notification-emails-without-a-message-broker.md";
+    private const string EmailServiceRowStart = "| Email Communication Services | `" + FakeAzure.EmailServiceName + "` |";
+    private const string CommunicationServiceRowStart = "| Communication Services | `" + FakeAzure.CommunicationServiceName + "` |";
+    private const string DataLocationEurope = "data location Europe";
+    private const string AddExtensionCommand = "az extension add --name communication";
+    private const string PrerequisitesStart = "## Prerequisites";
+    private const string EmailLimitsStart = "## Email sending limits";
 
     private static readonly Regex Whitespace = new(@"\s+");
 
@@ -189,6 +199,53 @@ public class InfraReadmeTests
         var limits = SingleSpaced(readme[start..end]);
         Assert.Contains("No App Service health check", limits, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(Adr0024Link, limits);
+    }
+
+    // #180 AC6: the two email resources, with their data location; the email service holds the managed domain
+    // and says its cost
+    [Theory]
+    [InlineData(EmailServiceRowStart, "Azure-managed domain")]
+    [InlineData(EmailServiceRowStart, "cents a month")]
+    [InlineData(EmailServiceRowStart, DataLocationEurope)]
+    [InlineData(EmailServiceRowStart, Adr0027Link)]
+    [InlineData(CommunicationServiceRowStart, DataLocationEurope)]
+    public void ResourcesTable_EmailResourceRow_Mentions(string rowStart, string expected)
+    {
+        Assert.Contains(expected, Row(rowStart));
+    }
+
+    [Theory]
+    [InlineData(FakeAzure.EmailEndpointSetting)]
+    [InlineData(FakeAzure.EmailSenderAddressSetting)]
+    [InlineData(FakeAzure.EmailSignInUrlSetting)]
+    public void SettingsTable_HasApiEmailSettingRow(string settingName)
+    {
+        Assert.Contains("setup script", Row($"{SettingsTableApiRowStart} `{settingName}` |"));
+    }
+
+    [Fact]
+    public void Readme_Prerequisites_SayHowToAddTheCommunicationExtension()
+    {
+        Assert.Contains(AddExtensionCommand, Section(PrerequisitesStart));
+    }
+
+    [Theory]
+    [InlineData("per minute")]
+    [InlineData("ten an hour")]
+    [InlineData("logged, not retried")]
+    public void Readme_EmailSendingLimits_Mention(string expected)
+    {
+        Assert.Contains(expected, Section(EmailLimitsStart));
+    }
+
+    // A "## " section of the README, single-spaced, up to the next one
+    private static string Section(string heading)
+    {
+        var readme = Readme();
+        var start = readme.IndexOf(heading, StringComparison.Ordinal);
+        Assert.True(start >= 0, $"The section {heading} is missing.");
+        var end = readme.IndexOf("\n## ", start + 1, StringComparison.Ordinal);
+        return SingleSpaced(readme[start..(end < 0 ? readme.Length : end)]);
     }
 
     private static string Row(string rowStart) =>

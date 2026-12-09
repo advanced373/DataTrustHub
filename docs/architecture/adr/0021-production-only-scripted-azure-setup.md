@@ -99,6 +99,23 @@ The owner decided on 2026-10-28:
    so the owner runs the script as Owner, or as Contributor plus User Access Administrator, on the
    resource group. CD still never touches the infrastructure (§5).
 
+## Amendments (2026-12-09, #180, PR #213)
+
+4. **The setup script registers the resource provider.** The first production run failed on
+   `az communication email list`: the subscription was not registered for `Microsoft.Communication`,
+   and the Azure CLI registers a provider only when it creates a resource, not when it lists them. It
+   was registered by hand. `infra/setup.ps1` now reads the provider's state before its first
+   `az communication` command and, when it is not `Registered`, runs
+   `az provider register --namespace Microsoft.Communication --wait` and reads the state back. A dry
+   run only plans the registration; while the provider is not registered it reads none of the email
+   resources and plans them as missing.
+5. **The prerequisite reaches the subscription, once.** Amendment 3 names rights on the resource
+   group only. Registering a provider is a subscription-scope action
+   (`Microsoft.Resources/subscriptions/providers/register/action`), which no role on the resource
+   group grants. So, while `Microsoft.Communication` is not registered, the owner runs the script with
+   that right on the subscription (Contributor or Owner, or a custom role with only that action), or
+   someone who has it registers the provider once. After that, Amendment 3's rights are enough again.
+
 ## Alternatives considered
 
 - **Bicep applied from CD** (the owner's first choice). Rejected after review: the deploy pipeline

@@ -140,6 +140,17 @@ public class SetupScriptTests
         Assert.Contains(expected, description);
     }
 
+    // #180 follow-up AC6: the description says the script registers the resource provider Microsoft.Communication
+    [Theory]
+    [InlineData(FakeAzure.CommunicationProviderNamespace)]
+    [InlineData("registers the subscription for the resource provider")]
+    public void SetupScriptHelp_DescriptionMentionsTheProviderRegistration(string expected)
+    {
+        var description = Whitespace.Replace(Assert.Single(HelpSections(DescriptionKeyword)), " ");
+
+        Assert.Contains(expected, description);
+    }
+
     [Fact]
     public void SetupScript_UsesNoAzPowerShellModuleCmdlet()
     {

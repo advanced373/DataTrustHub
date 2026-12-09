@@ -21,7 +21,7 @@ public class SetupScriptDryRunTests
     private const string ApiBaseUrlSetting = "Api__BaseUrl";
 
     // An az verb that changes Azure; a dry run must never run one
-    private static readonly Regex ChangeVerb = new(@"\b(create|set|assign|update|delete|remove)\b");
+    private static readonly Regex ChangeVerb = new(@"\b(create|set|assign|update|delete|remove|register)\b");
 
     // A printed setting: "      Name=value"
     private static Regex SettingLine(string settingName) =>

@@ -45,6 +45,7 @@ internal static class SetupScriptDryRun
         if ($call -match '^resource show') { exit 0 }
         if ($call -match '^sql server firewall-rule list') { exit 0 }
         if ($call -match '^extension show') { 'communication'; exit 0 }
+        if ($call -match '^provider show --namespace Microsoft\.Communication ') { 'Registered'; exit 0 }
         if ($call -match '^communication (email (domain )?)?list') { exit 0 }
         if ($call -match '^role assignment list') { exit 0 }
         [Console]::Error.WriteLine("Fake az: unexpected command: $call")

@@ -89,6 +89,11 @@ internal sealed class FakeAzure
     internal const string CommunicationHostName = CommunicationServiceName + CommunicationHostSuffix;
     internal const string MailFromSenderDomain = "fake-guid.azurecomm.net";
 
+    // The resource provider the email resources need (#180 follow-up) and its registration states
+    internal const string CommunicationProviderNamespace = "Microsoft.Communication";
+    internal const string ProviderRegistered = "Registered";
+    internal const string ProviderNotRegistered = "NotRegistered";
+
     // The API's email settings for the fake host names (#180 AC4)
     internal const string EmailEndpointSetting = "Email__Endpoint";
     internal const string EmailSenderAddressSetting = "Email__SenderAddress";
@@ -113,6 +118,12 @@ internal sealed class FakeAzure
     public List<FakeCommunicationService> CommunicationServices { get; set; } = [];
     public List<FakeRoleAssignment> RoleAssignments { get; set; } = [];
 
+    /// <summary>
+    /// The registration state of the subscription for the resource provider Microsoft.Communication, as
+    /// az provider show reports it (null or empty: az prints nothing).
+    /// </summary>
+    public string? CommunicationProviderState { get; set; } = ProviderRegistered;
+
     /// <summary>Regular expressions: an az call line matching one exits with an error (a failed read).</summary>
     public List<string> FailingReads { get; set; } = [];
 
@@ -122,10 +133,17 @@ internal sealed class FakeAzure
     /// <summary>Every app setting the script sent to az, with its value, as the fake received it.</summary>
     public List<FakeSetting> ReceivedSettings { get; set; } = [];
 
-    /// <summary>Both apps on one plan of the given tier, with nothing of the setup done yet.</summary>
+    /// <summary>
+    /// Both apps on one plan of the given tier, with nothing of the setup done yet: the subscription is not
+    /// registered for the resource provider Microsoft.Communication either, as one that never used it.
+    /// </summary>
     internal static FakeAzure NothingConfigured(string tier)
     {
-        var azure = new FakeAzure { Plans = [new FakePlan(ProductionPlanId, tier)] };
+        var azure = new FakeAzure
+        {
+            Plans = [new FakePlan(ProductionPlanId, tier)],
+            CommunicationProviderState = ProviderNotRegistered,
+        };
         azure.Apps[ApiAppName] = NewApp(ProductionPlanId, ApiHostName);
         azure.Apps[WebAppName] = NewApp(ProductionPlanId, WebAppHostName);
         return azure;
@@ -155,9 +173,13 @@ internal sealed class FakeAzure
         return azure;
     }
 
-    /// <summary>The email resources of #180, linked, the API's role on them and its three email settings.</summary>
+    /// <summary>
+    /// The registered resource provider, the email resources of #180, linked, the API's role on them and its
+    /// three email settings.
+    /// </summary>
     private static void AddEmailSetup(FakeAzure azure)
     {
+        azure.CommunicationProviderState = ProviderRegistered;
         azure.EmailServices.Add(new FakeEmailService
         {
             Name = EmailServiceName, Id = EmailServiceId,
@@ -202,6 +224,9 @@ internal static class FakeChange
     internal const string HealthCheck = "healthcheck";
     internal const string BasicAuth = "basicauth";
     internal const string Firewall = "firewall";
+
+    // az provider register exits 0, but the provider stays in its registration state
+    internal const string ProviderRegistration = "provider-registration";
 }
 
 /// <summary>Patterns of az reads, for <see cref="FakeAzure.FailingReads"/>.</summary>
@@ -210,4 +235,5 @@ internal static class FakeRead
     // The real Azure CLI holds the plan id of a web app under serverFarmId (#177)
     internal const string PlanId = @"^webapp show .*serverFarmId";
     internal const string PlanTier = @"^appservice plan show .*sku\.tier";
+    internal const string ProviderState = @"^provider show ";
 }

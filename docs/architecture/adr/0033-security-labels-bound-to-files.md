@@ -42,29 +42,30 @@ The user decided on 2026-12-21.
    in the file comes later.
 6. **At upload, a label is trusted only if its signature is valid, its hash matches and its issuer is
    known.** At first the only known issuer is DataTrustHub itself.
-7. **A trusted label sets the minimum level.** The uploader cannot lower it:
+7. **A trusted label fixes the classification.** The upload form shows the label's level and policy
+   already filled in and read-only, and says that they come from the label. The uploader can neither lower
+   nor raise the level, and cannot choose *personal*. Uploading the file is the acceptance of what the form
+   shows.
 
    | Case | Answer |
    |---|---|
-   | The uploader is not cleared for the label's level | refused, and audited |
-   | The chosen level is below the label's | a warning that names the label's level; the upload goes on only at that level, once the uploader accepts it |
-   | The chosen level equals the label's | uploaded |
-   | The chosen level is above the label's | a warning, then uploaded at the chosen level |
-   | The uploader chose *personal* | not allowed; the file must be uploaded as classified |
+   | The uploader is cleared for the label's policy and level | uploaded as the label says |
+   | The uploader is not cleared for them | refused, and audited |
+   | The request names another level or policy, or *personal* | refused, and audited |
 
-   The API enforces this, not only the UI. A warning saves nothing: the client sends the upload again with
-   the level that was accepted, everything is checked again, and the audit trail records the acceptance.
-   The acceptance names the level, so the trail shows what the user agreed to.
-8. **An untrusted label is only a hint:** the uploader is warned that the marking cannot be verified, and
-   chooses the level.
+   **The API enforces this, not the form**: a read-only field can be bypassed by calling the API directly.
+   The form asks the API to read the label first, which saves nothing; at upload the API reads and checks
+   the label again.
+8. **An untrusted label is only a hint:** the form fills in its level if it can be matched, leaves the
+   fields editable, and warns that the marking cannot be verified.
 
 ## Alternatives considered
 
 - **Move the attributes from the database into the file.** Rejected: lists filter by them in SQL, and
   revoking access must not require rewriting files.
-- **Let the uploader accept a lower level.** Rejected: anyone could declassify a document alone.
-  Lowering a level will be its own use case, with a reason and a second person's approval.
-- **Raise the level without asking.** Rejected: the uploader would not know how the file was stored.
+- **An editable level, with a warning when it differs from the label.** Rejected: if a lower level can be
+  accepted, anyone could declassify a document alone; if it cannot, the choice is only apparent. Changing
+  the level of a labelled file will be its own use case, with a reason and a second person's approval.
 - **OpenTDF as the first format.** Postponed: it is the candidate for encrypting files, after labels work.
 - **MIP as the first format.** Postponed: reading MIP labels, as untrusted hints, can be added later.
 - **C2PA.** Rejected: it proves where content comes from, not who may read it.
@@ -84,4 +85,4 @@ The user decided on 2026-12-21.
 **To settle before the code:**
 - the text of both standards must be checked: this ADR relies on secondary sources;
 - where the signing key is kept and how it is replaced;
-- what happens when the label's policy was deleted, or is not the one chosen at upload.
+- what happens when the label's policy no longer exists.

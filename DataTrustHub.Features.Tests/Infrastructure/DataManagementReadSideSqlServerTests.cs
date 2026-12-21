@@ -170,55 +170,126 @@ public sealed class DataManagementReadSideSqlServerTests(LocalDbApiFactory facto
             queries => queries.FindReadableAsync(scenario.ClearedId, scenario.ReaderId, CancellationToken.None));
     }
 
-    // --- FindDeniedReadTargetAsync ---
+    // --- FindAccessAttributesAsync (#216): the facts of the item and its requester, whatever the read rule says ---
 
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_HiddenClassifiedItem_ReturnsItsPolicysOrganization()
+    public async Task FindAccessAttributes_OnSqlServer_HiddenClassifiedItem_ReturnsItsOrganizationAndTheRequestersPriority()
     {
         var scenario = await SeedAsync();
 
-        Assert.Equal(new DeniedReadTarget(scenario.AlphaId), await FindDeniedReadTargetAsync(scenario.AboveLevelId));
+        await AssertAttributesAsync(scenario.AboveLevelId, scenario.ReaderId, new DataItemAccessAttributes(
+            scenario.OwnerId, scenario.AlphaOmegaPolicyId, Secret, IsDeleted: false, scenario.AlphaId,
+            Confidential, HasUnrevokedShare: false, ShareExpiresAt: null, ReadAt: default));
     }
 
+    // The reader's clearance on this policy is not the requester's
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_DeletedClassifiedItem_ReturnsItsPolicysOrganization()
+    public async Task FindAccessAttributes_OnSqlServer_RequesterWithoutClearance_ReturnsNoPriority()
     {
         var scenario = await SeedAsync();
 
-        Assert.Equal(new DeniedReadTarget(scenario.AlphaId), await FindDeniedReadTargetAsync(scenario.DeletedClassifiedId));
+        await AssertAttributesAsync(scenario.ClearedId, scenario.OwnerId, new DataItemAccessAttributes(
+            scenario.OwnerId, scenario.AlphaOmegaPolicyId, Confidential, IsDeleted: false, scenario.AlphaId,
+            RequesterClearancePriority: null, HasUnrevokedShare: false, ShareExpiresAt: null, ReadAt: default));
     }
 
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_DeletedPersonalItem_ReturnsATargetWithoutOrganization()
+    public async Task FindAccessAttributes_OnSqlServer_DeletedClassifiedItem_ReturnsItDeletedWithItsPolicysOrganization()
     {
         var scenario = await SeedAsync();
 
-        Assert.Equal(new DeniedReadTarget(null), await FindDeniedReadTargetAsync(scenario.OwnDeletedId));
+        await AssertAttributesAsync(scenario.DeletedClassifiedId, scenario.ReaderId, new DataItemAccessAttributes(
+            scenario.OwnerId, scenario.AlphaOmegaPolicyId, Internal, IsDeleted: true, scenario.AlphaId,
+            Confidential, HasUnrevokedShare: false, ShareExpiresAt: null, ReadAt: default));
     }
 
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_PolicyNoLongerExists_ReturnsATargetWithoutOrganization()
+    public async Task FindAccessAttributes_OnSqlServer_DeletedPersonalItem_ReturnsItDeletedWithoutOrganization()
     {
         var scenario = await SeedAsync();
 
-        Assert.Equal(new DeniedReadTarget(null), await FindDeniedReadTargetAsync(scenario.GonePolicyItemId));
+        await AssertAttributesAsync(scenario.OwnDeletedId, scenario.ReaderId, new DataItemAccessAttributes(
+            scenario.ReaderId, PolicyId: null, ClassificationPriority: null, IsDeleted: true, OrganizationId: null,
+            RequesterClearancePriority: null, HasUnrevokedShare: false, ShareExpiresAt: null, ReadAt: default));
     }
 
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_MissingItem_ReturnsNull()
+    public async Task FindAccessAttributes_OnSqlServer_PolicyNoLongerExists_ReturnsNoOrganization()
     {
-        await SeedAsync();
+        var scenario = await SeedAsync();
 
-        Assert.Null(await FindDeniedReadTargetAsync(Guid.NewGuid()));
+        var attributes = await FindAccessAttributesAsync(scenario.GonePolicyItemId, scenario.ReaderId);
+
+        Assert.NotNull(attributes);
+        Assert.NotNull(attributes.PolicyId);
+        Assert.Null(attributes.OrganizationId);
     }
 
     [LocalDbFact]
-    public async Task FindDeniedReadTarget_OnSqlServer_TracksNothing()
+    public async Task FindAccessAttributes_OnSqlServer_MissingItem_ReturnsNull()
+    {
+        var scenario = await SeedAsync();
+
+        Assert.Null(await FindAccessAttributesAsync(Guid.NewGuid(), scenario.ReaderId));
+    }
+
+    [LocalDbFact]
+    public async Task FindAccessAttributes_OnSqlServer_TracksNothing()
     {
         var scenario = await SeedAsync();
 
         await AssertTracksNothingAsync<IDataItemQueries>(
-            queries => queries.FindDeniedReadTargetAsync(scenario.AboveLevelId, CancellationToken.None));
+            queries => queries.FindAccessAttributesAsync(scenario.AboveLevelId, scenario.ReaderId, CancellationToken.None));
+    }
+
+    // Several shares of one item to one recipient, through the whole download: any active one permits
+    [LocalDbTheory]
+    [MemberData(nameof(ShareStates.Cases), MemberType = typeof(ShareStates))]
+    public async Task Download_OnSqlServer_SeveralSharesOfOneRecipient_PermitsOnlyWithAnActiveOne(string states, bool permitted)
+    {
+        await ShareStates.AssertDownloadAsync(factory, states, permitted);
+    }
+
+    [LocalDbFact]
+    public async Task FindAccessAttributes_OnSqlServer_SeveralShares_ReturnsTheExpiryOfTheUnrevokedOneThatLastsLongest()
+    {
+        var shared = await ShareStates.SeedAsync(
+            factory, ShareStates.Expired, ShareStates.Active, ShareStates.RevokedWithoutExpiry);
+
+        var attributes = await FindAccessAttributesAsync(shared.ItemId, shared.RecipientId);
+
+        Assert.Equal((true, (DateTime?)shared.ActiveUntil), (attributes!.HasUnrevokedShare, attributes.ShareExpiresAt));
+    }
+
+    [LocalDbFact]
+    public async Task FindAccessAttributes_OnSqlServer_OneShareWithoutExpiry_ReturnsAShareWithoutExpiry()
+    {
+        var shared = await ShareStates.SeedAsync(
+            factory, ShareStates.Expired, ShareStates.WithoutExpiry, ShareStates.Active);
+
+        var attributes = await FindAccessAttributesAsync(shared.ItemId, shared.RecipientId);
+
+        Assert.Equal((true, (DateTime?)null), (attributes!.HasUnrevokedShare, attributes.ShareExpiresAt));
+    }
+
+    [LocalDbFact]
+    public async Task FindAccessAttributes_OnSqlServer_OnlyRevokedShares_ReturnsNoShare()
+    {
+        var shared = await ShareStates.SeedAsync(factory, ShareStates.Revoked, ShareStates.RevokedWithoutExpiry);
+
+        var attributes = await FindAccessAttributesAsync(shared.ItemId, shared.RecipientId);
+
+        Assert.Equal((false, (DateTime?)null), (attributes!.HasUnrevokedShare, attributes.ShareExpiresAt));
+    }
+
+    [LocalDbFact]
+    public async Task FindAccessAttributes_OnSqlServer_ShareToAnotherRecipient_ReturnsNoShare()
+    {
+        var shared = await ShareStates.SeedAsync(factory, ShareStates.WithoutExpiry);
+
+        var attributes = await FindAccessAttributesAsync(shared.ItemId, Guid.NewGuid());
+
+        Assert.False(attributes!.HasUnrevokedShare);
     }
 
     // --- ListClearedPoliciesAsync ---
@@ -267,9 +338,21 @@ public sealed class DataManagementReadSideSqlServerTests(LocalDbApiFactory facto
         WithQueriesAsync<IDataItemQueries, ReadableDataItem?>(
             queries => queries.FindReadableAsync(itemId, requesterId, CancellationToken.None));
 
-    private Task<DeniedReadTarget?> FindDeniedReadTargetAsync(Guid itemId) =>
-        WithQueriesAsync<IDataItemQueries, DeniedReadTarget?>(
-            queries => queries.FindDeniedReadTargetAsync(itemId, CancellationToken.None));
+    private Task<DataItemAccessAttributes?> FindAccessAttributesAsync(Guid itemId, Guid requesterId) =>
+        WithQueriesAsync<IDataItemQueries, DataItemAccessAttributes?>(
+            queries => queries.FindAccessAttributesAsync(itemId, requesterId, CancellationToken.None));
+
+    // Every attribute, except the moment of reading, which must be now
+    private async Task AssertAttributesAsync(Guid itemId, Guid requesterId, DataItemAccessAttributes expected)
+    {
+        var before = DateTime.UtcNow;
+
+        var attributes = await FindAccessAttributesAsync(itemId, requesterId);
+
+        Assert.NotNull(attributes);
+        Assert.InRange(attributes.ReadAt, before, DateTime.UtcNow);
+        Assert.Equal(expected, attributes with { ReadAt = default });
+    }
 
     // The port as a request gets it: resolved from a new scope of the API container
     private async Task<TResult> WithQueriesAsync<TPort, TResult>(Func<TPort, Task<TResult>> read)
@@ -336,7 +419,7 @@ public sealed class DataManagementReadSideSqlServerTests(LocalDbApiFactory facto
         await db.SaveChangesAsync();
 
         return new Scenario(
-            reader.Id, reader.Email, owner.Email,
+            reader.Id, reader.Email, owner.Id, owner.Email,
             alpha.Id, alpha.Name, beta.Id, beta.Name,
             alphaAlpha.Id, alphaAlpha.Name, alphaOmega.Id, alphaOmega.Name, betaPolicy.Id, betaPolicy.Name,
             items[OwnPersonalName].Id, items[ClearedName].Id, items[AdministeredName].Id, items[AboveLevelName].Id,
@@ -386,6 +469,7 @@ public sealed class DataManagementReadSideSqlServerTests(LocalDbApiFactory facto
     private sealed record Scenario(
         Guid ReaderId,
         string ReaderEmail,
+        Guid OwnerId,
         string OwnerEmail,
         Guid AlphaId,
         string AlphaName,

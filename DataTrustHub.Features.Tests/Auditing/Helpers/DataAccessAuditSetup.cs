@@ -27,6 +27,11 @@ internal static class DataAccessAuditSetup
     internal const string ClassificationOptionsEndpoint = "/data/classification-options";
     internal const string DownloadAction = "DataItem.Download";
     internal const string DataItemNotFoundCode = "DataItem.NotFound";
+    // The denial reasons a denied read records (ADR-0032)
+    internal const string ItemDeletedCode = "Access.ItemDeleted";
+    internal const string NoClearanceCode = "Access.NoClearance";
+    internal const string LevelTooLowCode = "Access.LevelTooLow";
+    internal const string NotOwnerOrRecipientCode = "Access.NotOwnerOrRecipient";
     internal const string FileContent = "audited-download-content";
     internal const int Internal = 1;
     internal const int Confidential = 2;
@@ -41,6 +46,9 @@ internal static class DataAccessAuditSetup
 
     internal static readonly string Succeeded = AuditOutcome.Succeeded.ToString();
     internal static readonly string Denied = AuditOutcome.Denied.ToString();
+
+    internal static readonly string[] DenialReasonCodes =
+        [ItemDeletedCode, NoClearanceCode, LevelTooLowCode, NotOwnerOrRecipientCode];
 
     // The content as the download response carries it
     internal static string Base64Content { get; } = Convert.ToBase64String(Encoding.UTF8.GetBytes(FileContent));

@@ -10,16 +10,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
+using static DataTrustHub.Features.Tests.Auditing.Helpers.DataAccessAuditSetup;
 
 namespace DataTrustHub.Features.Tests.Auditing;
 
 // #24 step 2 on the GetDataItem handler alone, with a fake audit log: what each download and denied read records,
 // and that a failed audit write propagates before any content is returned (fail closed), while on a denied read
-// it is logged and the answer stays "not found"
+// it is logged and the answer stays "not found". A denied read records its denial reason (#216, ADR-0032)
 public sealed class GetDataItemAuditHandlerTests : IDisposable
 {
-    private const string DownloadAction = "DataItem.Download";
-    private const string DataItemNotFoundCode = "DataItem.NotFound";
     private const string ItemName = "handler.txt";
     private const string Content = "aGFuZGxlci1jb250ZW50";
     private const string PersonalMarking = "UNCLASSIFIED";
@@ -27,7 +26,6 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
     private const string PolicyName = "Handler policy";
     private const string ClearanceName = "Handler clearance";
     private const string AuditStoreDown = "The audit store is down.";
-    private const int Confidential = 2;
     private const long Size = 15;
 
     private readonly DContext db = new(new DbContextOptionsBuilder<DContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -99,7 +97,7 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
         var result = await HandleAsync(itemId, intruderId);
 
         Assert.Equal(DataItemNotFoundCode, result.Error.Code);
-        AssertSingleRecord(intruderId, itemId, organizationId, AuditOutcome.Denied, DataItemNotFoundCode);
+        AssertSingleRecord(intruderId, itemId, organizationId, AuditOutcome.Denied, NoClearanceCode);
     }
 
     [Fact]
@@ -112,7 +110,7 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
 
         await HandleAsync(itemId, readerId);
 
-        AssertSingleRecord(readerId, itemId, organizationId, AuditOutcome.Denied, DataItemNotFoundCode);
+        AssertSingleRecord(readerId, itemId, organizationId, AuditOutcome.Denied, LevelTooLowCode);
     }
 
     [Fact]
@@ -123,7 +121,7 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
 
         await HandleAsync(itemId, intruderId);
 
-        AssertSingleRecord(intruderId, itemId, null, AuditOutcome.Denied, DataItemNotFoundCode);
+        AssertSingleRecord(intruderId, itemId, null, AuditOutcome.Denied, NotOwnerOrRecipientCode);
     }
 
     [Fact]
@@ -133,7 +131,7 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
 
         await HandleAsync(itemId, ownerId);
 
-        AssertSingleRecord(ownerId, itemId, null, AuditOutcome.Denied, DataItemNotFoundCode);
+        AssertSingleRecord(ownerId, itemId, null, AuditOutcome.Denied, ItemDeletedCode);
     }
 
     [Fact]
@@ -143,7 +141,7 @@ public sealed class GetDataItemAuditHandlerTests : IDisposable
 
         await HandleAsync(itemId, ownerId);
 
-        AssertSingleRecord(ownerId, itemId, null, AuditOutcome.Denied, DataItemNotFoundCode);
+        AssertSingleRecord(ownerId, itemId, null, AuditOutcome.Denied, NoClearanceCode);
     }
 
     // --- AC3 ---

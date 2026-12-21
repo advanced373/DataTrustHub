@@ -1,3 +1,5 @@
+using DataTrustHub.Domain.Access;
+
 namespace DataTrustHub.Domain.Clearances;
 
 // Grants a user a classification level on one policy
@@ -34,5 +36,8 @@ public sealed class Clearance
     }
 
     // True when this clearance lets its user read data classified at priority on policyId
-    public bool Allows(Guid policyId, int priority) => PolicyId == policyId && Level.Priority >= priority;
+    public bool Allows(Guid policyId, int priority) => ToAccessClearance().Allows(policyId, priority);
+
+    // This clearance as an access decision sees it (ADR-0032)
+    internal AccessClearance ToAccessClearance() => new(PolicyId, Level.Priority);
 }

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-21
-- **Related:** ADR-0032 (attribute-based access decisions), [ADR-0011](0011-data-access-by-policy-and-classification-level.md), [ADR-0012](0012-clean-architecture-with-vertical-slices.md), [ADR-0029](0029-what-may-be-updated-on-organizations-policies-and-clearances.md)
+- **Related:** [ADR-0032](0032-attribute-based-access-decisions.md), [ADR-0011](0011-data-access-by-policy-and-classification-level.md), [ADR-0012](0012-clean-architecture-with-vertical-slices.md), [ADR-0029](0029-what-may-be-updated-on-organizations-policies-and-clearances.md)
 
 ## Context
 

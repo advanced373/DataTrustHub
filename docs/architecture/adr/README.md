@@ -48,3 +48,4 @@ Status values: `Proposed`, `Accepted`, `Superseded by ADR-NNNN`, `Deprecated`.
 | [0030](0030-independent-prs-instead-of-stacks.md) | Every PR is independent and targets `develop`; no stacked PRs | Accepted | 2026-11-10 |
 | [0031](0031-share-recipient-by-email.md) | The owner names a share's recipient by email, with one answer for every refused recipient | Accepted | 2026-12-03 |
 | [0032](0032-attribute-based-access-decisions.md) | Attribute-based access decisions, made in process with a reason | Accepted | 2026-12-21 |
+| [0033](0033-security-labels-bound-to-files.md) | Security labels bound to files, with STANAG 4774/4778 as the first format | Accepted | 2026-12-21 |

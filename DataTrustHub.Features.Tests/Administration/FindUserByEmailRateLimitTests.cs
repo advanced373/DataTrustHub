@@ -25,6 +25,7 @@ public class FindUserByEmailRateLimitTests(ApiFactory factory) : IClassFixture<A
     private const int PermitLimit = 10;
     private const int CallsBeyondLimit = PermitLimit + 5;
     private const string EmailDomain = "@example.com";
+    private const string ChangePasswordRoutePattern = "auth/change-password";
     private const string RegisterRoutePattern = "auth/register";
     private const string ShareDataItemRoutePattern = "data/{id:guid}/shares";
     private const string FindUserByEmailAction = "FindUserByEmail";
@@ -207,9 +208,10 @@ public class FindUserByEmailRateLimitTests(ApiFactory factory) : IClassFixture<A
     }
 
     // Since #172 register has its own per-address policy (RegistrationRateLimitTests); since #3 sharing a data item
-    // names its recipient by email and shares the UserLookup policy (ADR-0031); no other endpoint is limited
+    // names its recipient by email and shares the UserLookup policy (ADR-0031); since #219
+    // changing a password shares it too; no other endpoint is limited
     [Fact]
-    public void Endpoints_OnlyFindUserByEmailShareDataItemAndRegisterRequireARateLimit()
+    public void Endpoints_OnlyFindUserByEmailShareDataItemChangePasswordAndRegisterRequireARateLimit()
     {
         var limited = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
@@ -220,7 +222,8 @@ public class FindUserByEmailRateLimitTests(ApiFactory factory) : IClassFixture<A
 
         Assert.Equal(
             [
-                (RegisterRoutePattern, (string?)RateLimitPolicies.Registration),
+                (ChangePasswordRoutePattern, (string?)RateLimitPolicies.UserLookup),
+                (RegisterRoutePattern, RateLimitPolicies.Registration),
                 (ShareDataItemRoutePattern, RateLimitPolicies.UserLookup),
                 (FindUserByEmailRoutePattern, RateLimitPolicies.UserLookup)
             ],

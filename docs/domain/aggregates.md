@@ -33,19 +33,20 @@ Both store the normalized address (U7). Rehydration keeps the stored email as it
 **Behaviour:**
 - `PromoteToAdmin()` returns `false` if the user was already an admin.
 - `CheckCanBeDeletedBy(requesterId)`.
-- `ReplacePasswordHash(hashedPassword)` replaces the stored password hash after a re-hash on sign-in (U8);
-  an empty hash throws `ArgumentException` (a programming error).
+- `ReplacePasswordHash(hashedPassword)` replaces the stored password hash after a re-hash on sign-in (U8)
+  or a password change (U9); an empty hash throws `ArgumentException` (a programming error).
 
 | # | Invariant / rule | Enforced in |
 |---|---|---|
 | U1 | An email belongs to at most one user, case-insensitive, ignoring surrounding spaces | Use case: `RegisterUser` (which refuses an email that has an account, and creates a registration request, not a user), `CreateAccount` (`EmailExistsAsync`, which compares the normalized address, U7). Database: unique index on `Email` (`nvarchar(256)`, the stored normalized form); when two concurrent requests both pass the check, the save fails with `UniqueConstraintViolationException`, and `CreateAccount` answers `Account.EmailAlreadyInUse` (409). The admin seed at startup does not map it: it logs the failed seed and promotes the existing user at the next start |
-| U2 | An email is at most 256 characters, counted on the trimmed address; a password is at least 8 | Validator: `RegisterUser`, `CreateAccount` |
+| U2 | An email is at most 256 characters, counted on the trimmed address; a password is at least 8 | Validator: `RegisterUser`, `CreateAccount`, `ChangePassword` (password only) |
 | U3 | A user cannot delete their own account, so an admin cannot lock everyone out | Entity: `CheckCanBeDeletedBy` → `Account.CannotDeleteOwnAccount` |
 | U4 | Login gives the same error for an unknown email and a wrong password, so it does not reveal which emails exist | Use case: `LoginUser` → `User.InvalidCredentials` |
 | U5′ | Deleting a user also removes their clearances, their memberships and every share where they are the recipient or the one who shared, and soft-deletes their personal data items, all in one transaction (ADR-0014, ADR-0015). Their classified data items are not touched: they stay with their organization, whose organization admins can delete them (ADR-0014) | Use case: `DeleteAccount` |
 | U6 | Startup makes sure the configured admin exists, and promotes that user if needed | Use case: `AdminSeeder` |
 | U7 | An email address is normalized: surrounding whitespace trimmed and the whole address lower-cased with the invariant culture, so `" Ion@Firma.RO "` and `"ion@firma.ro"` are the same address and the same account. The normalized form is what is stored, compared, put in the token and returned. Surrounding whitespace alone does not make a request invalid | Value object: `EmailAddress`, used by `User.Register`, `User.CreateAdmin`, `IUserRepository.GetByEmailAsync` / `EmailExistsAsync`, `FindUserByEmail` and the email validators. The migration `NormalizeUserEmails` normalized the emails stored before; it fails, changing nothing, if two users would share an address |
 | U8 | A password is stored only as a salted, slow hash (PBKDF2, ASP.NET Core Identity's V3 format, which carries its own parameters). A stored hash in an older format (the unsalted SHA-256 of before) or weaker than configured still signs the user in, and is replaced by a current hash in that same sign-in, saved once. A wrong password changes nothing. An unknown email costs the same hashing work as a real check, so the response time does not reveal it (U4, ADR-0025) | Port: `IPasswordHasher` (`PasswordVerificationResult.SuccessRehashNeeded`), adapter `PasswordHasher`. Entity: `ReplacePasswordHash`. Use case: `LoginUser` |
+| U9 | A signed-in user changes only their own password, and only by giving the current one; a stored hash that needs a re-hash is accepted (U8). The new password differs from the current one. A wrong current password changes nothing | Use case: `ChangePassword` → `User.CurrentPasswordIncorrect` (400). Validator: `ChangePassword` (the new password differs). Entity: `ReplacePasswordHash` |
 
 ### Value object: EmailAddress
 

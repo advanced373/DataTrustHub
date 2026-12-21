@@ -41,8 +41,9 @@ public sealed class User
         return true;
     }
 
-    // Replaces the stored password hash with a newer one, when sign-in re-hashes a password stored in an
-    // older format (U8). An empty hash is a programming error, not a business outcome
+    // Replaces the stored password hash with a newer one: when sign-in re-hashes a password stored in an
+    // older format (U8), or when the user changes their password (U9). An empty hash is a
+    // programming error, not a business outcome
     public void ReplacePasswordHash(string hashedPassword)
     {
         if (string.IsNullOrEmpty(hashedPassword))

@@ -7,7 +7,7 @@ namespace DataTrustHub.Features.Tests.Shared;
 
 // AC3 of #119: every endpoint that reads the caller id answers exactly as before when the id is missing or
 // malformed: 401 with an empty body, from the endpoint itself (the caller is an authenticated platform admin, so
-// the route's authorization passes). All 29 endpoints that read the caller id are covered, not a sample: each is
+// the route's authorization passes). All 30 endpoints that read the caller id are covered, not a sample: each is
 // one row below, so no endpoint is left to an argument that it behaves like another
 public abstract class CallerIdEndpointTests<TFactory>(TFactory factory) : IClassFixture<TFactory>
     where TFactory : CallerClaimsApiFactory
@@ -20,6 +20,8 @@ public abstract class CallerIdEndpointTests<TFactory>(TFactory factory) : IClass
     private const int LevelPriority = 3;
     private const string TargetEmail = "callerid_target@example.com";
     private const string PolicyIdField = "policyId";
+    private const string CurrentPassword = "Password1!";
+    private const string NewPassword = "NewPassword1!";
 
     private static readonly Guid OrganizationId = Guid.NewGuid();
     private static readonly Guid OtherId = Guid.NewGuid();
@@ -54,6 +56,9 @@ public abstract class CallerIdEndpointTests<TFactory>(TFactory factory) : IClass
             Name = ClearanceName, ClassificationLevelName = LevelName, ClassificationLevelPriority = LevelPriority
         }),
         ["RemoveMember"] = () => new HttpRequestMessage(HttpMethod.Delete, $"/organizations/{OrganizationId}/members/{OtherId}"),
+
+        // Authentication
+        ["ChangePassword"] = () => Json(HttpMethod.Post, "/auth/change-password", new { CurrentPassword, NewPassword }),
 
         // DataManagement
         ["AddDataItem"] = () => new HttpRequestMessage(HttpMethod.Post, "/data/upload")

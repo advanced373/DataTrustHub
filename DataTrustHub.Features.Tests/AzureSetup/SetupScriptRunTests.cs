@@ -36,8 +36,9 @@ public class SetupScriptRunTests
 
     private static readonly Regex PlannedCommand = new(@"^\s*az .*$", RegexOptions.Multiline);
 
-    // The commands of the email steps added by #180 (SetupScriptEmailTests), not part of the plan before #150
-    private static readonly Regex EmailStepCommand = new(@"^az (communication|role assignment) ");
+    // The commands of the email steps added by #180 (SetupScriptEmailTests, SetupScriptProviderTests), not part of
+    // the plan before #150
+    private static readonly Regex EmailStepCommand = new(@"^az (communication|role assignment|provider register) ");
 
     // AC6: the plan of every other step is unchanged
     [Fact]

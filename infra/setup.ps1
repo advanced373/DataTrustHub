@@ -27,6 +27,8 @@
         resource linked to that domain (all with data location Europe), the role Communication and
         Email Service Owner for the API's managed identity on the Communication Services resource,
         and the API's Email__Endpoint, Email__SenderAddress and Email__SignInUrl, read from Azure.
+        First it registers the subscription for the resource provider Microsoft.Communication, if it
+        is not registered yet (az registers it on create only, not on list).
         It needs the Azure CLI extension 'communication' and says how to add it when it is missing.
     Running it twice gives the same end state: every step reads the current state first and changes
     only what differs. After each change it reads the value back and stops with an error naming the
@@ -115,6 +117,8 @@ $EmailPattern = '^[^@\s]+@[^@\s]+$'
 # Registration emails with Azure Communication Services (ADR-0027)
 $CommunicationExtension = 'communication'
 $AddExtensionCommand = "az extension add --name $CommunicationExtension"
+$CommunicationProviderNamespace = 'Microsoft.Communication'
+$ProviderRegistered = 'Registered'
 $GlobalLocation = 'global'
 $EmailDataLocation = 'Europe'
 $ManagedDomainName = 'AzureManagedDomain'
@@ -143,7 +147,8 @@ $PredictedStopExitCode = 1
 
 # State of the run
 $script:IsSignedIn = $false
-# False only in a dry run without the communication extension: its resources are then not read
+# False only in a dry run without the communication extension or with the resource provider
+# Microsoft.Communication not registered yet: the email resources are then not read
 $script:CanReadCommunication = $true
 $script:Changes = New-Object System.Collections.Generic.List[string]
 # Steps at which a real run would stop, found by a signed-in dry run that still goes on
@@ -644,8 +649,32 @@ function Assert-CommunicationExtension {
     $script:CanReadCommunication = $false
 }
 
+# Registers the subscription for the Microsoft.Communication resource provider, if it is not registered
+# yet: az registers a provider on create only, so the first az communication list would fail. It uses
+# core az only, not the communication extension. --wait returns once the registration has finished.
+# A dry run only plans the registration, so the subscription stays unregistered: it then reads no
+# email resource (an az communication list would fail) and plans them all as missing.
+function Register-CommunicationProvider {
+    if (Test-CommunicationProviderRegistered) { return }
+    $description = "Register the subscription for the resource provider $CommunicationProviderNamespace"
+    Invoke-AzChange $description @(
+        'provider', 'register', '--namespace', $CommunicationProviderNamespace, '--wait')
+    if ($WhatIf) { $script:CanReadCommunication = $false }
+    Assert-ChangeApplied $description { Test-CommunicationProviderRegistered }
+}
+
+# Tells whether the subscription is registered for the Microsoft.Communication resource provider.
+# A signed-out dry run reads nothing, so the registration is planned.
+function Test-CommunicationProviderRegistered {
+    $state = Invoke-AzRead "the registration state of the resource provider $CommunicationProviderNamespace" @(
+        'provider', 'show', '--namespace', $CommunicationProviderNamespace,
+        '--query', 'registrationState', '--output', 'tsv')
+    return ($state -eq $ProviderRegistered)
+}
+
 # Reads one property of the resource with the given name from an az communication list command, or
-# returns $null when it does not exist. Nothing is read when the communication extension is missing.
+# returns $null when it does not exist. Nothing is read when the email resources cannot be read
+# ($script:CanReadCommunication).
 function Get-ListedResourceProperty {
     param([string] $Step, [string[]] $ListArguments, [string] $Name, [string] $Property)
     if (-not $script:CanReadCommunication) { return $null }
@@ -779,6 +808,7 @@ function Get-EmailSettings {
 
 # Creates and wires what the API needs to send email; its settings come from Get-EmailSettings.
 function Set-EmailResources {
+    Register-CommunicationProvider
     Add-EmailService
     Add-ManagedDomain
     Add-CommunicationService

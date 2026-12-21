@@ -16,6 +16,10 @@ public class InfraFilesTests
     private const string KeyVault = "Key Vault";
     private const string AzureServicesAddress = "0.0.0.0";
 
+    // The Azure RBAC action for registering a resource provider (the README's Prerequisites, #180): the part after
+    // "Microsoft." is a long run of base64 characters but no key
+    private const string ProviderRegisterActionPath = "Resources/subscriptions/providers/register/action";
+
     private static readonly Regex Guid = new(
         @"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", RegexOptions.IgnoreCase);
 
@@ -77,7 +81,7 @@ public class InfraFilesTests
     [Fact]
     public void InfraFiles_ContainNoBase64Key()
     {
-        Assert.Empty(Offending(Base64Key));
+        Assert.Empty(Offending(Base64Key, ProviderRegisterActionPath));
     }
 
     // Each match in a file of infra/, as "file: match", except the allowed values

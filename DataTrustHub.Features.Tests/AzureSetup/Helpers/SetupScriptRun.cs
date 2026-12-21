@@ -15,7 +15,7 @@ internal sealed record SetupRunResult(int ExitCode, string StandardOutput, strin
     IReadOnlyList<string> AzCalls, FakeAzure FinalState)
 {
     // An az verb that changes Azure
-    private static readonly Regex ChangeVerb = new(@"\b(create|set|assign|update|delete|remove)\b");
+    private static readonly Regex ChangeVerb = new(@"\b(create|set|assign|update|delete|remove|register)\b");
 
     internal string Output => StandardOutput + Environment.NewLine + StandardError;
 
@@ -52,8 +52,11 @@ internal static class SetupScriptRun
     };
 
     // The values the fake gives what it creates: the managed identity's principal id and, for the email
-    // resources of #180, their resource ids, host name and sender domain
+    // resources of #180, their resource ids, host name and sender domain; the resource provider they need and
+    // its registered state
     private const string FakeAzValues =
+        $"$fakeProviderNamespace = '{FakeAzure.CommunicationProviderNamespace}'\n" +
+        $"$fakeProviderRegistered = '{FakeAzure.ProviderRegistered}'\n" +
         $"$fakePrincipalId = '{FakeAzure.ApiPrincipalId}'\n" +
         $"$fakeIdPrefix = '{FakeAzure.ResourceIdPrefix}'\n" +
         $"$fakeHostSuffix = '{FakeAzure.CommunicationHostSuffix}'\n" +
@@ -96,6 +99,11 @@ internal static class SetupScriptRun
 
         if (-not $state.signedIn) { Stop-Fake 'Please run az login.' }
         foreach ($pattern in @($state.failingReads)) { if ($call -match $pattern) { Stop-Fake 'Forbidden' } }
+        # Like real Azure (#180 follow-up AC8): az registers a provider on create only, so an az communication
+        # list on a subscription not registered for Microsoft.Communication fails
+        if (($call -match '^communication (\S+ )*list( |$)') -and ($state.communicationProviderState -ne $fakeProviderRegistered)) {
+            Stop-Fake "The subscription is not registered to use namespace '$fakeProviderNamespace'."
+        }
 
         if ($call -match '^account show') { Write-Value $state.subscription; exit 0 }
         if ($call -match '^webapp show') {
@@ -210,6 +218,15 @@ internal static class SetupScriptRun
             $service.linkedDomains = @(Get-Flag '--linked-domains')
             Save-State; exit 0
         }
+        if ($call -match '^provider (show|register)') {
+            if ((Get-Flag '--namespace') -ne $fakeProviderNamespace) { Stop-Fake "Fake az: unexpected command: $call" 99 }
+            if ($call -match '^provider show') {
+                if ((Get-Flag '--query') -ne 'registrationState') { Stop-Fake "Fake az: unexpected command: $call" 99 }
+                Write-Value $state.communicationProviderState; exit 0
+            }
+            if (-not (Test-Ignored 'provider-registration')) { $state.communicationProviderState = $fakeProviderRegistered; Save-State }
+            exit 0
+        }
         if ($call -match '^role assignment list') {
             if ((Get-Flag '--query') -ne '[].principalId') { Stop-Fake "Fake az: unexpected command: $call" 99 }
             foreach ($assignment in @($state.roleAssignments)) {
@@ -237,12 +254,19 @@ internal static class SetupScriptRun
     /// A real run (-Force) of a variant of infra/setup.ps1: its text with <paramref name="oldText"/> replaced by
     /// <paramref name="newText"/>, run from a temporary copy. Lets a test show the fake catches a regression.
     /// </summary>
-    internal static SetupRunResult RealRunOfVariant(FakeAzure azure, string oldText, string newText)
+    internal static SetupRunResult RealRunOfVariant(FakeAzure azure, string oldText, string newText) =>
+        Run(azure, [ForceSwitch], VariantText(oldText, newText));
+
+    /// <summary>A dry run (-WhatIf) of a variant of infra/setup.ps1, as <see cref="RealRunOfVariant"/>.</summary>
+    internal static SetupRunResult DryRunOfVariant(FakeAzure azure, string oldText, string newText) =>
+        Run(azure, [SetupScriptDryRun.WhatIfSwitch], VariantText(oldText, newText));
+
+    private static string VariantText(string oldText, string newText)
     {
         var original = File.ReadAllText(Path.Combine(SolutionFiles.RepositoryRoot, SetupScriptParser.SetupScriptFile));
         if (!original.Contains(oldText, StringComparison.Ordinal))
             throw new InvalidOperationException($"infra/setup.ps1 does not contain: {oldText}");
-        return Run(azure, [ForceSwitch], original.Replace(oldText, newText, StringComparison.Ordinal));
+        return original.Replace(oldText, newText, StringComparison.Ordinal);
     }
 
     private static SetupRunResult Run(FakeAzure azure, string[] switches, string? scriptText = null)

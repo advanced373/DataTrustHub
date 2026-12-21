@@ -12,6 +12,8 @@ namespace DataTrustHub.Features.Tests.AzureSetup;
 // the Free tier (ADR-0024) and applied once the plan moves to a paid tier; the "Known gap (#150)" is gone.
 // #180 AC6: the email resources (Azure-managed domain, data location Europe, cents a month per ADR-0027), the three
 // Email__* settings, the communication extension in the Prerequisites and the managed-domain sending limits.
+// #180 follow-up AC6: the script's steps say it registers the resource provider Microsoft.Communication; AC8: and
+// that a dry run on an unregistered provider reads none of the email resources.
 public class InfraReadmeTests
 {
     private const string InfraReadme = "infra/README.md";
@@ -46,6 +48,16 @@ public class InfraReadmeTests
     private const string AddExtensionCommand = "az extension add --name communication";
     private const string PrerequisitesStart = "## Prerequisites";
     private const string EmailLimitsStart = "## Email sending limits";
+    private const string ProviderRegisterCommand = "az provider register --namespace " +
+        FakeAzure.CommunicationProviderNamespace + " --wait";
+
+    // #180 follow-up (review): the permission the registration needs, in the Prerequisites
+    private const string ProviderRegisterAction = "Microsoft.Resources/subscriptions/providers/register/action";
+    private const string SubscriptionScope = "subscription-scope";
+    private const string SubscriptionRoles = "Contributor or Owner on the subscription";
+
+    // #180 follow-up AC8: a dry run on an unregistered provider reads none of the email resources
+    private const string DryRunReadsNoEmailResource = "reads none of the email resources";
 
     private static readonly Regex Whitespace = new(@"\s+");
 
@@ -227,6 +239,34 @@ public class InfraReadmeTests
     public void Readme_Prerequisites_SayHowToAddTheCommunicationExtension()
     {
         Assert.Contains(AddExtensionCommand, Section(PrerequisitesStart));
+    }
+
+    // #180 follow-up (review): registering the provider needs the register permission at subscription scope, which
+    // roles on the resource group do not grant; the Prerequisites name the action and the roles that hold it
+    [Theory]
+    [InlineData(FakeAzure.CommunicationProviderNamespace)]
+    [InlineData(ProviderRegisterAction)]
+    [InlineData(SubscriptionScope)]
+    [InlineData(SubscriptionRoles)]
+    public void Readme_Prerequisites_MentionTheSubscriptionScopeRegisterPermission(string expected)
+    {
+        Assert.Contains(expected, Section(PrerequisitesStart));
+    }
+
+    // #180 follow-up AC6: the provider registration is one of the script's steps, with its command
+    [Theory]
+    [InlineData(FakeAzure.CommunicationProviderNamespace)]
+    [InlineData(ProviderRegisterCommand)]
+    [InlineData(FakeAzure.ProviderRegistered)]
+    [InlineData(DryRunReadsNoEmailResource)]
+    public void Readme_ScriptSteps_MentionTheProviderRegistration(string expected)
+    {
+        var readme = Readme();
+        var start = readme.IndexOf(ScriptStepsStart, StringComparison.Ordinal);
+        var end = readme.IndexOf(ScriptStepsEnd, start + 1, StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "The list of the script's steps is missing.");
+
+        Assert.Contains(expected, SingleSpaced(readme[start..end]));
     }
 
     [Theory]

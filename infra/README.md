@@ -62,6 +62,12 @@ are not recorded here.
 - Owner on the resource group `DataTrustHub`, or Contributor plus User Access Administrator:
   Contributor alone is not enough since #180, because the script assigns a role to the API's
   managed identity.
+- While the resource provider `Microsoft.Communication` is not `Registered` on the subscription
+  (`az provider show --namespace Microsoft.Communication --query registrationState`): the permission
+  to register it, which roles on the resource group do not grant; it is a subscription-scope action
+  (`Microsoft.Resources/subscriptions/providers/register/action`), held for example by Contributor
+  or Owner on the subscription. Without it, ask someone who has it to run `az provider register
+  --namespace Microsoft.Communication` once.
 - For the SQL script: the Microsoft Entra admin of the SQL server.
 - Windows PowerShell 5.1 or PowerShell 7.
 
@@ -96,6 +102,14 @@ The script shows the subscription and asks for confirmation (`-Force` skips it).
    send the registration emails with Azure Communication Services
    ([ADR-0027](../docs/architecture/adr/0027-notification-emails-without-a-message-broker.md)),
    each part only when it is not there yet:
+   - the registration of the subscription for the resource provider `Microsoft.Communication`
+     (`az provider register --namespace Microsoft.Communication --wait`), first, when its state
+     (`az provider show`) is not `Registered`: az registers a provider on create only, so the first
+     `az communication ... list` would fail on a subscription that never used it. This needs core az
+     only, not the `communication` extension, but it needs the register permission at subscription
+     scope (see the Prerequisites); with it, no manual `az provider register` is needed. A dry
+     run only plans the registration, so when the provider is not registered yet it reads none of
+     the email resources below and plans them all as missing;
    - the Email Communication Services resource (`az communication email create`, location
      `global`, data location Europe);
    - its Azure-managed domain, `AzureManagedDomain` (`az communication email domain create

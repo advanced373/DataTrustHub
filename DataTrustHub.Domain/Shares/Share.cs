@@ -1,3 +1,4 @@
+using DataTrustHub.Domain.Access;
 using DataTrustHub.SharedKernel;
 
 namespace DataTrustHub.Domain.Shares;
@@ -61,7 +62,10 @@ public sealed class Share
 
     // Invariant S5, the share's own part: not revoked and not expired. Whether its item is deleted is checked
     // by the read rule. IShareRepository.HasActiveAsync applies the same comparison in the database
-    public bool IsActiveAt(DateTime now) => RevokedAt is null && (ExpiresAt is null || ExpiresAt > now);
+    public bool IsActiveAt(DateTime now) => ToAccessShare()?.IsActiveAt(now) == true;
+
+    // This share as an access decision sees it (ADR-0032); null once revoked, because it no longer gives anything
+    internal AccessShare? ToAccessShare() => RevokedAt is null ? new AccessShare(ExpiresAt) : null;
 
     // A share already revoked answers NotFound, as if it did not exist, and keeps its first revocation time
     public Result Revoke(DateTime revokedAt)

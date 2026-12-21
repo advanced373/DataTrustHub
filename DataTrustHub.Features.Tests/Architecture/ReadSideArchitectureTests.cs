@@ -55,7 +55,7 @@ public class ReadSideArchitectureTests(ApiFactory factory) : IClassFixture<ApiFa
     private static readonly Type[] KnownReadModels =
     [
         typeof(AuditRecordEntry), typeof(AuditRecordFilter), typeof(ClearedPolicy), typeof(ClearanceEntry),
-        typeof(DataItemListEntry), typeof(DeniedReadTarget), typeof(ReadableDataItem), typeof(MyOrganization),
+        typeof(DataItemListEntry), typeof(DataItemAccessAttributes), typeof(ReadableDataItem), typeof(MyOrganization),
         typeof(OrganizationMember), typeof(OrganizationEntry), typeof(PolicyEntry), typeof(PendingRegistrationRequest),
         typeof(AccountEntry), typeof(UserByEmail),
     ];

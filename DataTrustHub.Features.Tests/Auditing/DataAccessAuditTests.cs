@@ -86,7 +86,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => intruder.GetAsync(ItemEndpoint(scenario.ItemId)));
 
-        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, scenario.OrganizationId, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, scenario.OrganizationId, Denied, NoClearanceCode);
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => reader.GetAsync(ItemEndpoint(scenario.ItemId)));
 
-        AssertRecord(Assert.Single(records), readerId, scenario.ItemId, scenario.OrganizationId, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), readerId, scenario.ItemId, scenario.OrganizationId, Denied, LevelTooLowCode);
     }
 
     // Need-to-know: the Admin role grants no read, so its attempt is a denied read too
@@ -111,7 +111,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => scenario.PlatformAdmin.GetAsync(ItemEndpoint(scenario.ItemId)));
 
-        AssertRecord(Assert.Single(records), adminId, scenario.ItemId, scenario.OrganizationId, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), adminId, scenario.ItemId, scenario.OrganizationId, Denied, NoClearanceCode);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => intruder.GetAsync(ItemEndpoint(itemId)));
 
-        AssertRecord(Assert.Single(records), intruderId, itemId, null, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), intruderId, itemId, null, Denied, NotOwnerOrRecipientCode);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => owner.GetAsync(ItemEndpoint(itemId)));
 
-        AssertRecord(Assert.Single(records), ownerId, itemId, null, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), ownerId, itemId, null, Denied, ItemDeletedCode);
     }
 
     [Fact]
@@ -146,7 +146,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => scenario.Owner.GetAsync(ItemEndpoint(scenario.ItemId)));
 
-        AssertRecord(Assert.Single(records), scenario.OwnerId, scenario.ItemId, scenario.OrganizationId, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), scenario.OwnerId, scenario.ItemId, scenario.OrganizationId, Denied, ItemDeletedCode);
     }
 
     // The organization is known only while the item's policy exists
@@ -159,7 +159,7 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         var records = await RecordsAddedByAsync(factory, () => intruder.GetAsync(ItemEndpoint(scenario.ItemId)));
 
-        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, null, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, null, Denied, NoClearanceCode);
     }
 
     // ADR-0011: status and body of a denied read are those of a missing item, so existence is not revealed
@@ -189,6 +189,27 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
 
         Assert.Equal((HttpStatusCode.NotFound, await missing.Content.ReadAsStringAsync()),
             (denied.StatusCode, await denied.Content.ReadAsStringAsync()));
+    }
+
+    // The other two denial reasons: with the two tests above, no reason changes the answer (#216 AC3)
+    [Fact]
+    public async Task DeniedRead_ClearanceBelowLevel_AnswersExactlyLikeAMissingItem()
+    {
+        var scenario = await ArrangeClassifiedAsync(factory, "deny_below_same_answer");
+        var (reader, _) = await CreateReaderAsync(
+            factory, scenario, "deny_below_same_answer_reader", DataAccessAuditSetup.Internal);
+
+        await AssertAnswersLikeAMissingItemAsync(reader, scenario.ItemId);
+    }
+
+    [Fact]
+    public async Task DeniedRead_PersonalOfAnotherUser_AnswersExactlyLikeAMissingItem()
+    {
+        var (owner, _) = await CreateUserAsync(factory, "deny_personal_same_answer_owner");
+        var itemId = await UploadAsync(owner);
+        var (intruder, _) = await CreateUserAsync(factory, "deny_personal_same_answer");
+
+        await AssertAnswersLikeAMissingItemAsync(intruder, itemId);
     }
 
     // --- AC3: a missing item is not an access ---
@@ -246,6 +267,17 @@ public class DataAccessAuditTests(ApiFactory factory) : IClassFixture<ApiFactory
         var records = await RecordsAddedByAsync(factory, () => scenario.Owner.GetAsync(ClassificationOptionsEndpoint));
 
         Assert.Empty(records);
+    }
+
+    private static async Task AssertAnswersLikeAMissingItemAsync(HttpClient client, Guid itemId)
+    {
+        var denied = await client.GetAsync(ItemEndpoint(itemId));
+        var missing = await client.GetAsync(ItemEndpoint(Guid.NewGuid()));
+
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        Assert.Equal(
+            (missing.StatusCode, await missing.Content.ReadAsStringAsync()),
+            (denied.StatusCode, await denied.Content.ReadAsStringAsync()));
     }
 
     private sealed record DownloadResponse(Guid Id, string? Content);

@@ -34,6 +34,40 @@ internal sealed class DataItemQueries(DContext db, TimeProvider timeProvider) : 
             .ToListAsync(cancellationToken);
     }
 
+    // Facts only, no read rule: the access decision applies it (ADR-0032). The content column is not selected
+    public Task<DataItemAccessAttributes?> FindAccessAttributesAsync(
+        Guid dataItemId,
+        Guid requesterId,
+        CancellationToken cancellationToken)
+    {
+        var readAt = Now;
+        var unrevokedShares = db.Shares.Where(share =>
+            share.DataItemId == dataItemId && share.RecipientUserId == requesterId && share.RevokedAt == null);
+
+        return db.DataItems.AsNoTracking()
+            .Where(item => item.Id == dataItemId)
+            .Select(item => new DataItemAccessAttributes(
+                item.OwnerUserId,
+                item.PolicyId,
+                item.ClassificationPriority,
+                item.IsDeleted,
+                db.Policies
+                    .Where(policy => policy.Id == item.PolicyId)
+                    .Select(policy => (Guid?)policy.OrganizationId)
+                    .FirstOrDefault(),
+                db.Clearances
+                    .Where(clearance => clearance.UserId == requesterId && clearance.PolicyId == item.PolicyId)
+                    .Max(clearance => (int?)clearance.ClassificationLevel.Priority),
+                unrevokedShares.Any(),
+                unrevokedShares
+                    .OrderBy(share => share.ExpiresAt != null)
+                    .ThenByDescending(share => share.ExpiresAt)
+                    .Select(share => share.ExpiresAt)
+                    .FirstOrDefault(),
+                readAt))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public Task<ReadableDataItem?> FindReadableAsync(
         Guid dataItemId,
         Guid requesterId,
@@ -58,16 +92,6 @@ internal sealed class DataItemQueries(DContext db, TimeProvider timeProvider) : 
                     deletable.Any(other => other.Id == candidate.Id)))
             .FirstOrDefaultAsync(cancellationToken);
     }
-
-    // No read rule here: any row with this id, deleted or not; the organization only while the policy exists
-    public Task<DeniedReadTarget?> FindDeniedReadTargetAsync(Guid dataItemId, CancellationToken cancellationToken) =>
-        db.DataItems.AsNoTracking()
-            .Where(item => item.Id == dataItemId)
-            .Select(item => new DeniedReadTarget(db.Policies
-                .Where(policy => policy.Id == item.PolicyId)
-                .Select(policy => (Guid?)policy.OrganizationId)
-                .FirstOrDefault()))
-            .FirstOrDefaultAsync(cancellationToken);
 
     // UTC, as the share times are stored
     private DateTime Now => timeProvider.GetUtcNow().UtcDateTime;

@@ -6,8 +6,8 @@ using static DataTrustHub.Features.Tests.Auditing.Helpers.DataAccessAuditSetup;
 
 namespace DataTrustHub.Features.Tests.Infrastructure;
 
-// #24 step 2 on a relational provider: the download's left join to the policy (its organization) and the denied
-// path's existence/organization subquery must translate to SQL, which EF InMemory does not check
+// #24 step 2 on a relational provider: the download's left join to the policy (its organization) and the query
+// of the access attributes (#216) must translate to SQL, which EF InMemory does not check
 public class DataAccessAuditSqlTranslationTests(SqliteApiFactory factory) : IClassFixture<SqliteApiFactory>
 {
     [Fact]
@@ -32,7 +32,7 @@ public class DataAccessAuditSqlTranslationTests(SqliteApiFactory factory) : ICla
         var records = await RecordsAddedByAsync(factory, async () => response = await intruder.GetAsync(ItemEndpoint(scenario.ItemId)));
 
         Assert.Equal(HttpStatusCode.NotFound, response!.StatusCode);
-        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, scenario.OrganizationId, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, scenario.OrganizationId, Denied, NoClearanceCode);
     }
 
     [Fact]
@@ -46,7 +46,15 @@ public class DataAccessAuditSqlTranslationTests(SqliteApiFactory factory) : ICla
         var records = await RecordsAddedByAsync(factory, async () => response = await intruder.GetAsync(ItemEndpoint(scenario.ItemId)));
 
         Assert.Equal(HttpStatusCode.NotFound, response!.StatusCode);
-        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, null, Denied, DataItemNotFoundCode);
+        AssertRecord(Assert.Single(records), intruderId, scenario.ItemId, null, Denied, NoClearanceCode);
+    }
+
+    // Several shares of one item to one recipient (#216): any active one permits, whatever the others are
+    [Theory]
+    [MemberData(nameof(ShareStates.Cases), MemberType = typeof(ShareStates))]
+    public async Task Download_OnSqlite_SeveralSharesOfOneRecipient_PermitsOnlyWithAnActiveOne(string states, bool permitted)
+    {
+        await ShareStates.AssertDownloadAsync(factory, states, permitted);
     }
 
     [Fact]
